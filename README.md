@@ -97,6 +97,19 @@ emacs --batch --quick -L . -L test \
   -l test/oil-buffer-test.el -f ert-run-tests-batch-and-exit
 ```
 
+## Repository and contributions
+
+The main repository is
+<https://git.navicore.tech/navicore/oil-buffer>.
+
+A mirror is maintained on GitHub for cloning:
+
+```sh
+git clone https://github.com/navicore/oil-buffer
+```
+
+Pull requests are welcome [on GitHub](https://github.com/navicore/oil-buffer).
+
 ## License
 
 GPL-3.0-or-later. See `LICENSE`.
