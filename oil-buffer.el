@@ -227,22 +227,23 @@
 (declare-function evil-define-key* "evil-core")
 
 (defun oil-buffer--setup-evil ()
-  "Install a buffer-local Evil :write binding without requiring Evil."
-  (when (and (derived-mode-p 'oil-buffer-mode) (boundp 'evil-ex-commands))
-    (setq-local evil-ex-commands (copy-alist evil-ex-commands))
-    (let ((write (assoc "write" evil-ex-commands))
-          (abbrev (assoc "w" evil-ex-commands)))
-      (if write
-          (setcdr write #'oil-buffer-save)
-        (push (cons "write" #'oil-buffer-save) evil-ex-commands))
-      (if abbrev
-          (setcdr abbrev "write")
-        (push (cons "w" "write") evil-ex-commands))))
-  (when (fboundp 'evil-define-key*)
-    ;; The major-mode RET binding is for normal-state visitation. Insert and
-    ;; replace states need ordinary newlines for oil's append-then-type flow.
-    (evil-define-key* '(insert replace) oil-buffer-mode-map
-                      (kbd "RET") #'newline)))
+  "Install buffer-local Evil bindings without requiring Evil."
+  (when (derived-mode-p 'oil-buffer-mode)
+    (when (boundp 'evil-ex-commands)
+      (setq-local evil-ex-commands (copy-alist evil-ex-commands))
+      (let ((write (assoc "write" evil-ex-commands))
+            (abbrev (assoc "w" evil-ex-commands)))
+        (if write
+            (setcdr write #'oil-buffer-save)
+          (push (cons "write" #'oil-buffer-save) evil-ex-commands))
+        (if abbrev
+            (setcdr abbrev "write")
+          (push (cons "w" "write") evil-ex-commands))))
+    (when (fboundp 'evil-define-key*)
+      ;; The major-mode RET binding is for normal-state visitation. Insert and
+      ;; replace states need ordinary newlines for oil's append-then-type flow.
+      (evil-define-key* '(insert replace) oil-buffer-mode-map
+                        (kbd "RET") #'newline))))
 
 (with-eval-after-load 'evil
   (dolist (buffer (buffer-list))

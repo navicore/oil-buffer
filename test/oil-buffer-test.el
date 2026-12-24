@@ -293,6 +293,16 @@
     (should (file-exists-p (expand-file-name "source" root)))
     (should (file-exists-p (expand-file-name "copy" root)))))
 
+(ert-deftest oil-buffer-evil-setup-is-oil-buffer-only ()
+  (skip-unless (locate-library "evil"))
+  (setq evil-mode-buffers nil)
+  (require 'evil)
+  ;; Simulates the after-load hook running before the mode map exists.
+  (let ((oil-buffer-mode-map nil))
+    (with-temp-buffer
+      (oil-buffer--setup-evil)
+      (should-not (derived-mode-p 'oil-buffer-mode)))))
+
 (ert-deftest oil-buffer-evil-write-uses-oil-save ()
   (skip-unless (locate-library "evil"))
   (oil-buffer-test--with-directory root
