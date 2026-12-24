@@ -223,6 +223,8 @@
   (oil-buffer-save))
 
 (defvar evil-ex-commands)
+(defvar oil-buffer-mode-map)
+(declare-function evil-define-key* "evil-core")
 
 (defun oil-buffer--setup-evil ()
   "Install a buffer-local Evil :write binding without requiring Evil."
@@ -235,7 +237,12 @@
         (push (cons "write" #'oil-buffer-save) evil-ex-commands))
       (if abbrev
           (setcdr abbrev "write")
-        (push (cons "w" "write") evil-ex-commands)))))
+        (push (cons "w" "write") evil-ex-commands))))
+  (when (fboundp 'evil-define-key*)
+    ;; The major-mode RET binding is for normal-state visitation. Insert and
+    ;; replace states need ordinary newlines for oil's append-then-type flow.
+    (evil-define-key* '(insert replace) oil-buffer-mode-map
+                      (kbd "RET") #'newline)))
 
 (with-eval-after-load 'evil
   (dolist (buffer (buffer-list))
@@ -350,6 +357,8 @@ prompt for DIRECTORY."
   "Edit a directory listing and apply changes as a confirmed plan."
   (setq-local buffer-offer-save t
               write-contents-functions '(oil-buffer--write-contents)
+              ;; Yank normally strips `invisible', exposing pasted ID tokens.
+              yank-excluded-properties (remove 'invisible yank-excluded-properties)
               truncate-lines t)
   (add-to-invisibility-spec 'oil-buffer-id)
   (add-hook 'after-change-functions #'oil-buffer--after-change nil t)

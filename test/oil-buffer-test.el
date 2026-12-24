@@ -248,6 +248,51 @@
     (should (equal (oil-buffer-test--content (expand-file-name "old" root)) "old"))
     (should (equal (oil-buffer-test--content (expand-file-name "new" root)) "external"))))
 
+(ert-deftest oil-buffer-evil-insert-return-adds-an-editable-line ()
+  (skip-unless (locate-library "evil"))
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "existing" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (setq evil-mode-buffers nil)
+      (require 'evil)
+      (with-current-buffer buffer
+        (evil-local-mode 1)
+        (evil-normal-state)
+        (goto-char (point-min))
+        (end-of-line)
+        (execute-kbd-macro (kbd "a"))
+        (execute-kbd-macro (kbd "RET"))
+        (execute-kbd-macro (kbd "created"))
+        (execute-kbd-macro (kbd "<escape>"))
+        (should (derived-mode-p 'oil-buffer-mode))
+        (should (= (length (oil-buffer--desired root)) 2))
+        (oil-buffer-test--with-confirmation
+          (execute-kbd-macro (kbd ":w RET")))))
+    (should (file-exists-p (expand-file-name "existing" root)))
+    (should (file-exists-p (expand-file-name "created" root)))))
+
+(ert-deftest oil-buffer-evil-yank-rename-keeps-token-concealed ()
+  (skip-unless (locate-library "evil"))
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "source" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (setq evil-mode-buffers nil)
+      (require 'evil)
+      (with-current-buffer buffer
+        (evil-local-mode 1)
+        (evil-normal-state)
+        (goto-char (point-min))
+        (execute-kbd-macro (kbd "yyp"))
+        (goto-char (point-min))
+        (forward-line 1)
+        (should (eq (get-text-property (point) 'invisible) 'oil-buffer-id))
+        (execute-kbd-macro (kbd "ciwcopy"))
+        (execute-kbd-macro (kbd "<escape>"))
+        (oil-buffer-test--with-confirmation
+          (execute-kbd-macro (kbd ":w RET")))))
+    (should (file-exists-p (expand-file-name "source" root)))
+    (should (file-exists-p (expand-file-name "copy" root)))))
+
 (ert-deftest oil-buffer-evil-write-uses-oil-save ()
   (skip-unless (locate-library "evil"))
   (oil-buffer-test--with-directory root
@@ -266,6 +311,19 @@
           (execute-kbd-macro (kbd ":w RET")))))
     (should (file-exists-p (expand-file-name "new" root)))
     (should-not (file-exists-p (expand-file-name "old" root)))))
+
+(ert-deftest oil-buffer-yanked-token-remains-concealed ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "source" root))
+    (with-current-buffer (oil-buffer-test--open root)
+      (goto-char (point-min))
+      (oil-buffer-test--copy-line)
+      (goto-char (point-max))
+      (yank)
+      (goto-char (point-min))
+      (forward-line 1)
+      (should (get-text-property (point) 'oil-buffer-id))
+      (should (eq (get-text-property (point) 'invisible) 'oil-buffer-id)))))
 
 (ert-deftest oil-buffer-execution-failure-keeps-dirty-buffer ()
   (oil-buffer-test--with-directory root
