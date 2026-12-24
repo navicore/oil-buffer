@@ -1,0 +1,447 @@
+;;; oil-buffer-test.el --- Tests for oil-buffer -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 navicore
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'oil-buffer)
+
+(defvar oil-buffer-test--buffers nil)
+
+(defmacro oil-buffer-test--with-directory (directory &rest body)
+  "Run BODY with a temporary DIRECTORY and isolated oil buffers."
+  (declare (indent 1) (debug t))
+  `(let ((,directory (file-name-as-directory
+                      (make-temp-file "oil-buffer-test-" t)))
+         (oil-buffer-test--buffers nil))
+     (oil-buffer-model-reset)
+     (unwind-protect
+         (save-window-excursion ,@body)
+       (dolist (buffer oil-buffer-test--buffers)
+         (when (buffer-live-p buffer)
+           (with-current-buffer buffer
+             (setq oil-buffer--state (plist-put oil-buffer--state :dirty nil))
+             (set-buffer-modified-p nil))
+           (let ((kill-buffer-query-functions nil))
+             (kill-buffer buffer))))
+       (delete-directory ,directory t))))
+
+(defmacro oil-buffer-test--with-confirmation (&rest body)
+  "Run BODY while accepting every confirmation."
+  (declare (indent 0) (debug t))
+  `(cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+     ,@body))
+
+(defun oil-buffer-test--open (directory)
+  "Open DIRECTORY and register its buffer for cleanup."
+  (let ((buffer (oil-buffer-open directory)))
+    (push buffer oil-buffer-test--buffers)
+    buffer))
+
+(defun oil-buffer-test--file (path &optional content)
+  "Create PATH with CONTENT, creating parent directories."
+  (make-directory (file-name-directory path) t)
+  (write-region (or content "") nil path nil 'silent))
+
+(defun oil-buffer-test--content (path)
+  "Return PATH's contents."
+  (with-temp-buffer (insert-file-contents path) (buffer-string)))
+
+(defun oil-buffer-test--rename-line (name &optional line)
+  "Replace the visible filename on LINE, defaulting to the first."
+  (goto-char (point-min))
+  (forward-line (or line 0))
+  (let ((start (oil-buffer--name-start (point))))
+    (delete-region start (line-end-position))
+    (goto-char start)
+    (insert name)))
+
+(defun oil-buffer-test--delete-line ()
+  "Delete the current line, including its identity token."
+  (delete-region (line-beginning-position)
+                 (min (point-max) (1+ (line-end-position)))))
+
+(defun oil-buffer-test--copy-line ()
+  "Copy the current line with its identity properties."
+  (copy-region-as-kill (line-beginning-position)
+                       (min (point-max) (1+ (line-end-position)))))
+
+(defun oil-buffer-test--save (buffer)
+  "Accept confirmation and save BUFFER."
+  (with-current-buffer buffer
+    (oil-buffer-test--with-confirmation (oil-buffer-save))))
+
+(ert-deftest oil-buffer-create-file-and-directory ()
+  (oil-buffer-test--with-directory root
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (insert "nested/file.txt\nnew-directory/\n"))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "nested/file.txt" root)) ""))
+    (should (file-directory-p (expand-file-name "new-directory" root)))))
+
+(ert-deftest oil-buffer-rename-preserves-content ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old.txt" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "new.txt"))
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (expand-file-name "old.txt" root)))
+    (should (equal (oil-buffer-test--content (expand-file-name "new.txt" root))
+                   "payload"))))
+
+(ert-deftest oil-buffer-delete-file-and-recursive-directory ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "dir/child.txt" root) "child")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--delete-line))
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (expand-file-name "dir" root)))))
+
+(ert-deftest oil-buffer-duplicate-line-copies ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "source.txt" root) "copy me")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "copy.txt" 1))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "source.txt" root)) "copy me"))
+    (should (equal (oil-buffer-test--content (expand-file-name "copy.txt" root)) "copy me"))))
+
+(ert-deftest oil-buffer-clean-source-copy-stays-copy ()
+  (oil-buffer-test--with-directory root
+    (let ((from (expand-file-name "from/" root))
+          (to (expand-file-name "to/" root)))
+      (make-directory to)
+      (oil-buffer-test--file (expand-file-name "source.txt" from) "payload")
+      (let ((source (oil-buffer-test--open from)))
+        (with-current-buffer source (oil-buffer-test--copy-line))
+        (let ((destination (oil-buffer-test--open to)))
+          (with-current-buffer destination (yank))
+          (oil-buffer-test--save destination)))
+      (should (file-exists-p (expand-file-name "source.txt" from)))
+      (should (equal (oil-buffer-test--content (expand-file-name "source.txt" to))
+                     "payload")))))
+
+(ert-deftest oil-buffer-dirty-cut-and-paste-is-move ()
+  (oil-buffer-test--with-directory root
+    (let ((from (expand-file-name "from/" root))
+          (to (expand-file-name "to/" root)))
+      (make-directory to)
+      (oil-buffer-test--file (expand-file-name "move.txt" from) "payload")
+      (let ((source (oil-buffer-test--open from)))
+        (with-current-buffer source
+          (goto-char (point-min))
+          (oil-buffer-test--copy-line)
+          (oil-buffer-test--delete-line))
+        (let ((destination (oil-buffer-test--open to)))
+          (with-current-buffer destination (yank))
+          (oil-buffer-test--save destination)))
+      (should-not (file-exists-p (expand-file-name "move.txt" from)))
+      (should (equal (oil-buffer-test--content (expand-file-name "move.txt" to))
+                     "payload")))))
+
+(ert-deftest oil-buffer-cyclic-rename ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "A")
+    (oil-buffer-test--file (expand-file-name "b" root) "B")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b" 0)
+        (oil-buffer-test--rename-line "a" 1))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "a" root)) "B"))
+    (should (equal (oil-buffer-test--content (expand-file-name "b" root)) "A"))
+    (should-not (directory-files root nil "\\`\\.oil-buffer-tmp-" t))))
+
+(ert-deftest oil-buffer-delete-and-recreate-name ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "same" root) "old")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--delete-line)
+        (insert "same\n"))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "same" root)) ""))))
+
+(ert-deftest oil-buffer-rejects-collision-before-mutation ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "A")
+    (oil-buffer-test--file (expand-file-name "b" root) "B")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b")
+        (oil-buffer-test--with-confirmation
+          (should-error (oil-buffer-save) :type 'oil-buffer-error))
+        (should (oil-buffer--dirty-p))))
+    (should (equal (oil-buffer-test--content (expand-file-name "a" root)) "A"))
+    (should (equal (oil-buffer-test--content (expand-file-name "b" root)) "B"))))
+
+(ert-deftest oil-buffer-rejects-unsafe-paths ()
+  (oil-buffer-test--with-directory root
+    (dolist (name '("../escape" "/tmp/escape" "a//b" "a/./b" "./a"))
+      (let ((buffer (oil-buffer-test--open root)))
+        (with-current-buffer buffer
+          (insert name "\n")
+          (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))))
+
+(ert-deftest oil-buffer-rejects-damaged-or-embedded-identities ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (delete-char 1)
+        (should-error (oil-buffer--desired root) :type 'oil-buffer-error)))
+    (let ((source (oil-buffer-test--open root)))
+      (with-current-buffer source (oil-buffer-test--copy-line))
+      (let ((destination (oil-buffer-test--open root)))
+        (with-current-buffer destination
+          (goto-char (point-max))
+          (insert "prefix ")
+          (yank)
+          (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))))
+
+(ert-deftest oil-buffer-cancel-preserves-edits-and-disk ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root) "old")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "new")
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) nil)))
+          (should-error (oil-buffer-save) :type 'user-error))
+        (should (oil-buffer--dirty-p))))
+    (should (file-exists-p (expand-file-name "old" root)))
+    (should-not (file-exists-p (expand-file-name "new" root)))))
+
+(ert-deftest oil-buffer-source-change-aborts-save ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root) "old")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "new"))
+      (rename-file (expand-file-name "old" root) (expand-file-name "external" root))
+      (with-current-buffer buffer
+        (oil-buffer-test--with-confirmation
+          (should-error (oil-buffer-save) :type 'oil-buffer-error))
+        (should (oil-buffer--dirty-p))))
+    (should (file-exists-p (expand-file-name "external" root)))
+    (should-not (file-exists-p (expand-file-name "new" root)))))
+
+(ert-deftest oil-buffer-destination-race-aborts-execution ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root) "old")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "new"))
+      (let ((plan (oil-buffer--plan (list buffer))))
+        (oil-buffer-test--file (expand-file-name "new" root) "external")
+        (should-error (oil-buffer-fs-execute plan) :type 'oil-buffer-error)))
+    (should (equal (oil-buffer-test--content (expand-file-name "old" root)) "old"))
+    (should (equal (oil-buffer-test--content (expand-file-name "new" root)) "external"))))
+
+(ert-deftest oil-buffer-evil-write-uses-oil-save ()
+  (skip-unless (locate-library "evil"))
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      ;; Exercise the after-load hook as well as Evil's actual Ex command.
+      (setq evil-mode-buffers nil)
+      (require 'evil)
+      (with-current-buffer buffer
+        (evil-local-mode 1)
+        (evil-normal-state)
+        (goto-char (point-min))
+        (execute-kbd-macro (kbd "ciwnew"))
+        (execute-kbd-macro (kbd "<escape>"))
+        (oil-buffer-test--with-confirmation
+          (execute-kbd-macro (kbd ":w RET")))))
+    (should (file-exists-p (expand-file-name "new" root)))
+    (should-not (file-exists-p (expand-file-name "old" root)))))
+
+(ert-deftest oil-buffer-execution-failure-keeps-dirty-buffer ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "source" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "copy" 1)
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                  ((symbol-function 'oil-buffer-fs--copy)
+                   (lambda (&rest _) (error "injected copy failure"))))
+          (should-error (oil-buffer-save) :type 'oil-buffer-error))
+        (should (oil-buffer--dirty-p))))
+    (should (file-exists-p (expand-file-name "source" root)))
+    (should-not (file-exists-p (expand-file-name "copy" root)))))
+
+(ert-deftest oil-buffer-symlink-rename-copy-delete-do-not-touch-target ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "target" root) "target")
+    (make-symbolic-link "target" (expand-file-name "link" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (while (not (equal (file-name-nondirectory
+                            (plist-get (oil-buffer--line-entry root 1) :path)) "link"))
+          (forward-line 1))
+        (oil-buffer-test--copy-line)
+        (oil-buffer-test--rename-line "renamed")
+        (oil-buffer-test--save buffer))
+      (should (equal (file-symlink-p (expand-file-name "renamed" root)) "target"))
+      (let ((fresh (oil-buffer-test--open root)))
+        (with-current-buffer fresh
+          (goto-char (point-min))
+          (while (not (equal (file-name-nondirectory
+                              (plist-get (oil-buffer--line-entry root 1) :path)) "renamed"))
+            (forward-line 1))
+          (oil-buffer-test--delete-line)
+          (oil-buffer-test--save fresh)))
+      (should (file-exists-p (expand-file-name "target" root)))
+      (should-not (file-symlink-p (expand-file-name "renamed" root))))))
+
+(ert-deftest oil-buffer-hidden-toggle-is-clean-only ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "visible" root))
+    (oil-buffer-test--file (expand-file-name ".hidden" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (should (= (length (oil-buffer--desired root)) 1))
+        (oil-buffer-toggle-hidden)
+        (should (= (length (oil-buffer--desired root)) 2))
+        (insert "dirty\n")
+        (should-error (oil-buffer-toggle-hidden) :type 'user-error)))))
+
+(ert-deftest oil-buffer-save-buffer-entry-point ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "new")
+        (oil-buffer-test--with-confirmation (save-buffer))
+        (should-not (oil-buffer--dirty-p))))
+    (should (file-exists-p (expand-file-name "new" root)))))
+
+(ert-deftest oil-buffer-printable-keys-remain-editable ()
+  (oil-buffer-test--with-directory root
+    (with-current-buffer (oil-buffer-test--open root)
+      (should-not (lookup-key oil-buffer-mode-map "q"))
+      (should-not (lookup-key oil-buffer-mode-map "-")))))
+
+(ert-deftest oil-buffer-rejects-nested-edit-under-relocated-directory ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "dir/child" root) "payload")
+    (oil-buffer-test--file (expand-file-name "other" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "moved" 0)
+        (goto-char (point-max))
+        (insert "dir/new-file\n")
+        (oil-buffer-test--with-confirmation
+          (should-error (oil-buffer-save) :type 'oil-buffer-error))))
+    (should (file-exists-p (expand-file-name "dir/child" root)))
+    (should-not (file-exists-p (expand-file-name "dir/new-file" root)))))
+
+(ert-deftest oil-buffer-recursive-directory-copy-preserves-tree ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "dir/sub/child" root) "payload")
+    (make-symbolic-link "sub/child" (expand-file-name "dir/link" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "copy" 1))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "copy/sub/child" root))
+                   "payload"))
+    (should (equal (file-symlink-p (expand-file-name "copy/link" root)) "sub/child"))
+    (should (file-exists-p (expand-file-name "dir/sub/child" root)))))
+
+(ert-deftest oil-buffer-symlink-copy-and-broken-rename-preserve-link-text ()
+  (oil-buffer-test--with-directory root
+    (make-symbolic-link "missing" (expand-file-name "broken" root))
+    (oil-buffer-test--file (expand-file-name "target" root))
+    (make-symbolic-link "target" (expand-file-name "link" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--rename-line "renamed-broken" 0)
+        (goto-char (point-min))
+        (while (not (equal (file-name-nondirectory
+                            (plist-get (oil-buffer--line-entry root 1) :path)) "link"))
+          (forward-line 1))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "copied-link" 3))
+      (oil-buffer-test--save buffer))
+    (should (equal (file-symlink-p (expand-file-name "renamed-broken" root)) "missing"))
+    (should (equal (file-symlink-p (expand-file-name "copied-link" root)) "target"))
+    (should (file-symlink-p (expand-file-name "link" root)))))
+
+(ert-deftest oil-buffer-destination-symlink-cannot-escape-root ()
+  (oil-buffer-test--with-directory root
+    (let ((inside (expand-file-name "inside/" root))
+          (outside (expand-file-name "outside/" root)))
+      (make-directory inside)
+      (make-directory outside)
+      (make-symbolic-link outside (expand-file-name "link" inside))
+      (with-current-buffer (oil-buffer-test--open inside)
+        (insert "link/escape\n")
+        (should-error (oil-buffer--desired inside) :type 'oil-buffer-error)))))
+
+(ert-deftest oil-buffer-destination-parent-cannot-be-file ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "parent" root))
+    (with-current-buffer (oil-buffer-test--open root)
+      (goto-char (point-max))
+      (insert "parent/child\n")
+      (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))
+
+(ert-deftest oil-buffer-success-closes-buffer-whose-root-was-renamed ()
+  (oil-buffer-test--with-directory root
+    (make-directory (expand-file-name "parent/child" root) t)
+    (let* ((child (oil-buffer-test--open (expand-file-name "parent/child" root)))
+           (parent (oil-buffer-test--open root)))
+      (with-current-buffer parent (oil-buffer-test--rename-line "renamed"))
+      (oil-buffer-test--save parent)
+      (should-not (buffer-live-p child))
+      (should (file-directory-p (expand-file-name "renamed/child" root))))))
+
+(ert-deftest oil-buffer-quit-confirms-only-once ()
+  (oil-buffer-test--with-directory root
+    (let ((buffer (oil-buffer-test--open root))
+          (prompts 0))
+      (with-current-buffer buffer
+        (insert "new\n")
+        (cl-letf (((symbol-function 'yes-or-no-p)
+                   (lambda (&rest _) (setq prompts (1+ prompts)) t)))
+          (oil-buffer-quit)))
+      (should (= prompts 1))
+      (should-not (buffer-live-p buffer)))))
+
+(ert-deftest oil-buffer-save-buffer-cancel-stays-dirty ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "old" root))
+    (with-current-buffer (oil-buffer-test--open root)
+      (oil-buffer-test--rename-line "new")
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) nil)))
+        (should-error (save-buffer) :type 'user-error))
+      (should (oil-buffer--dirty-p)))
+    (should (file-exists-p (expand-file-name "old" root)))
+    (should-not (file-exists-p (expand-file-name "new" root)))))
+
+(provide 'oil-buffer-test)
+;;; oil-buffer-test.el ends here

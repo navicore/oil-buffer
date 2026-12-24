@@ -1,0 +1,102 @@
+# oil-buffer
+
+Edit a directory as an ordinary Emacs buffer, then apply the staged filesystem
+changes with `save-buffer`. Inspired by oil.nvim's core workflow and implemented
+independently in Emacs Lisp.
+
+**This package makes real, permanent filesystem changes.** Every save currently
+requires confirmation. Test it in a scratch directory before daily use.
+
+## Requirements and installation
+
+Emacs 31.1 or later. There are no runtime package dependencies and no Evil
+dependency.
+
+```elisp
+(add-to-list 'load-path "/path/to/oil-buffer")
+(require 'oil-buffer)
+```
+
+Use `M-x oil-buffer-open` to open the current file's directory (or
+`default-directory`). With `C-u`, it prompts for a directory. The originating
+file is selected when possible.
+
+## Editing
+
+| Desired change | Buffer edit |
+| --- | --- |
+| Rename | Edit the visible filename |
+| Delete | Delete its whole line |
+| Create a file | Add a line containing its name |
+| Create a directory | Add a trailing `/` |
+| Create nested entries | Use a relative path such as `dir/child.txt` |
+| Copy | Yank a line and paste it at another destination |
+| Move | Cut a line and paste it at another destination |
+
+Copying or moving between directories uses separate oil buffers. Save from any
+dirty oil buffer to validate and apply all dirty oil buffers together. When
+duplicating within one directory, rename the pasted line before saving.
+
+New entries must be saved before they can be visited. Likewise, save a rename
+before visiting that entry. Hidden identity tokens are intentionally concealed;
+use normal text editing without making them visible or editing them.
+
+## Default commands
+
+| Key | Command |
+| --- | --- |
+| `RET` | Visit the committed entry |
+| `C-j` | Insert a new editable line |
+| `C-c ^` | Open the parent directory |
+| `C-c C-s`, `C-c C-c`, `:w` | Confirm and save staged changes |
+| `C-c C-r` | Refresh, confirming before discarding edits |
+| `C-c .` | Toggle dotfiles in a clean buffer |
+| `C-c C-q` | Quit, confirming before discarding edits |
+
+For Evil, printable editing keys remain unbound by the package. Personal normal
+state bindings can provide the oil-style workflow:
+
+```elisp
+(with-eval-after-load 'evil
+  (evil-define-key 'normal 'oil-buffer-mode-map
+    "-" #'oil-buffer-up-directory
+    "q" #'oil-buffer-quit
+    "gr" #'oil-buffer-refresh
+    "g." #'oil-buffer-toggle-hidden))
+```
+
+## Safety and current limits
+
+- The confirmation shows every create, copy, move, and delete using absolute
+  paths. Cancelling preserves staged edits and does not touch disk.
+- Sources are checked by device/inode, unexpected destinations are rejected,
+  and typed paths may not escape through `..`, absolute names, or existing
+  parent symlinks.
+- Deletion is permanent, including recursive directory deletion. The package
+  does not use a trash folder or VCS commands.
+- Application is **not atomic**. Execution stops at the first error, reports
+  completed operations, and keeps buffers dirty. Rename cycles use hidden
+  temporary siblings; after a partial failure these paths are reported for
+  recovery rather than silently discarded.
+- Edits beneath a directory being moved or deleted must be saved separately.
+- Symlinks are copied, moved, and deleted without following their targets.
+  Copies preserve raw link text; relative targets are **not** rebased.
+- Only local filesystems are supported. TRAMP, previews, icons, symlink
+  creation/retargeting, and startup directory takeover are out of scope.
+- Hidden-file visibility can only be toggled in a clean buffer.
+- Buffer undo is cleared after a successful save; filesystem changes have no
+  automatic undo.
+
+## Tests
+
+The suite uses temporary directories only. If Evil is on `load-path`, it also
+runs the Evil `:w` integration test; otherwise that test is skipped.
+
+```sh
+emacs --batch --quick -L . -L test \
+  -l test/oil-buffer-test.el -f ert-run-tests-batch-and-exit
+```
+
+## License
+
+GPL-3.0-or-later. See `LICENSE`.

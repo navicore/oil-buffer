@@ -1,0 +1,131 @@
+;;; oil-buffer-fs.el --- Execute oil-buffer plans -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 navicore
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Revalidate and execute plans produced by oil-buffer-model.el.  This is the
+;; only module that mutates the filesystem.
+
+;;; Code:
+
+(require 'oil-buffer-model)
+
+(define-error 'oil-buffer-apply-error "Oil buffer apply error" 'oil-buffer-error)
+
+(defun oil-buffer-fs--copy-symlink (source target)
+  "Copy the symlink at SOURCE to TARGET without following it."
+  (let ((link (file-symlink-p source)))
+    (unless link (oil-buffer-error "Not a symlink: %s" source))
+    (make-directory (file-name-directory target) t)
+    (make-symbolic-link link target)))
+
+(defun oil-buffer-fs--copy (source target kind)
+  "Copy SOURCE to TARGET according to KIND, preserving symlinks."
+  (pcase kind
+    ('symlink (oil-buffer-fs--copy-symlink source target))
+    ('file
+     (make-directory (file-name-directory target) t)
+     (copy-file source target nil t))
+    ('directory
+     (make-directory target t)
+     (dolist (name (directory-files source nil directory-files-no-dot-files-regexp t))
+       (let ((from (expand-file-name name source))
+             (to (expand-file-name name target)))
+         (oil-buffer-fs--copy from to (plist-get (oil-buffer-model--describe from nil)
+                                                :kind))))
+     ;; Match copy-directory's useful metadata behavior without following links.
+     (let ((modes (file-modes source)))
+       (when modes (set-file-modes target modes))))
+    (_ (oil-buffer-error "Unsupported copy kind: %S" kind))))
+
+(defun oil-buffer-fs--delete (path kind)
+  "Delete PATH according to KIND without dereferencing symlinks."
+  (pcase kind
+    ('directory (delete-directory path t))
+    ((or 'file 'symlink) (delete-file path))
+    (_ (oil-buffer-error "Unsupported delete kind: %S" kind))))
+
+(defun oil-buffer-fs--temporary-path (source)
+  "Return an unused hidden sibling path for SOURCE."
+  (let (candidate)
+    (while (progn
+             (setq candidate
+                   (make-temp-name
+                    (expand-file-name ".oil-buffer-tmp-"
+                                      (file-name-directory source))))
+             (oil-buffer-model-exists-p candidate)))
+    candidate))
+
+(defun oil-buffer-fs--validate (plan)
+  "Recheck PLAN's preconditions immediately before mutation."
+  (dolist (condition (plist-get plan :preconditions))
+    (let ((path (plist-get condition :path)))
+      (unless (equal (plist-get condition :identity)
+                     (oil-buffer-model-current-identity path))
+        (oil-buffer-error "Source changed before apply: %s" path))))
+  (dolist (operation (plist-get plan :operations))
+    (let ((target (plist-get operation :target)))
+      (when (and target (oil-buffer-model-exists-p target)
+                 (not (member target (plist-get plan :vacated))))
+        (oil-buffer-error "Destination appeared before apply: %s" target)))))
+
+(defun oil-buffer-fs--create (operation)
+  "Execute create OPERATION."
+  (let ((target (plist-get operation :target)))
+    (make-directory (file-name-directory target) t)
+    (pcase (plist-get operation :kind)
+      ('directory (make-directory target t))
+      ('file (write-region "" nil target nil 'silent))
+      (kind (oil-buffer-error "Cannot create entry of kind %S" kind)))))
+
+(defun oil-buffer-fs--apply-operation (operation moved)
+  "Apply OPERATION, using MOVED source-to-temporary-path associations."
+  (let ((source (plist-get operation :source))
+        (target (plist-get operation :target)))
+    (pcase (plist-get operation :op)
+      ('delete (oil-buffer-fs--delete source (plist-get operation :kind)))
+      ('copy
+       (oil-buffer-fs--copy (or (cdr (assoc source moved)) source)
+                            target (plist-get operation :kind)))
+      ('create (oil-buffer-fs--create operation))
+      ('move
+       (make-directory (file-name-directory target) t)
+       (rename-file (cdr (assoc source moved)) target nil))
+      (op (oil-buffer-error "Unsupported operation: %S" op)))))
+
+(defun oil-buffer-fs-execute (plan)
+  "Validate and execute PLAN, returning completed user operations.
+On failure, signal `oil-buffer-apply-error' with the current operation,
+completed operations, error details, and recoverable temporary paths."
+  (oil-buffer-fs--validate plan)
+  (let ((operations (plist-get plan :operations))
+        completed moved current)
+    ;; Moving every source aside first handles cycles and destination reuse.
+    (condition-case err
+        (dolist (operation operations)
+          (when (eq (plist-get operation :op) 'move)
+            (setq current operation)
+            (let ((source (plist-get operation :source))
+                  (temporary (oil-buffer-fs--temporary-path
+                              (plist-get operation :source))))
+              (rename-file source temporary nil)
+              (push (cons source temporary) moved))))
+      (error
+       (signal 'oil-buffer-apply-error
+               (list current (reverse completed) (error-message-string err) moved))))
+    (condition-case err
+        (dolist (phase '(delete copy create move))
+          (dolist (operation operations)
+            (when (eq (plist-get operation :op) phase)
+              (setq current operation)
+              (oil-buffer-fs--apply-operation operation moved)
+              (push operation completed))))
+      (error
+       (signal 'oil-buffer-apply-error
+               (list current (reverse completed) (error-message-string err) moved))))
+    (reverse completed)))
+
+(provide 'oil-buffer-fs)
+;;; oil-buffer-fs.el ends here

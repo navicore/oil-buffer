@@ -1,6 +1,6 @@
 # oil-buffer — editable filesystem buffers
 
-Status: agreed; implementation not started.
+Status: standalone core implemented; naviscripts integration pending.
 
 ## Intent
 
