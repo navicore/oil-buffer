@@ -61,7 +61,7 @@ state bindings can provide the oil-style workflow:
 
 ```elisp
 (with-eval-after-load 'evil
-  (evil-define-key 'normal 'oil-buffer-mode-map
+  (evil-define-key 'normal oil-buffer-mode-map
     "-" #'oil-buffer-up-directory
     "q" #'oil-buffer-quit
     "gr" #'oil-buffer-refresh
