@@ -37,6 +37,9 @@ Copying or moving between directories uses separate oil buffers. Save from any
 dirty oil buffer to validate and apply all dirty oil buffers together. When
 duplicating within one directory, rename the pasted line before saving.
 
+The top `..` row opens the parent directory. It is a navigation row only and
+is never included in a save plan.
+
 New entries must be saved before they can be visited. Likewise, save a rename
 before visiting that entry. Hidden identity tokens are intentionally concealed;
 use normal text editing without making them visible or editing them.
@@ -45,7 +48,7 @@ use normal text editing without making them visible or editing them.
 
 | Key | Command |
 | --- | --- |
-| `RET` | Visit the committed entry |
+| `RET` | Visit the committed entry, or the parent when on `..` |
 | `C-j` | Insert a new editable line |
 | `C-c ^` | Open the parent directory |
 | `C-c C-s`, `C-c C-c`, `:w` | Confirm and save staged changes |

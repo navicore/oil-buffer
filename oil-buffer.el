@@ -65,11 +65,16 @@
         (inhibit-modification-hooks t)
         (oil-buffer--rendering t))
     (erase-buffer)
+    (insert (propertize ".." 'oil-buffer-parent t
+                        'face 'oil-buffer-directory-face
+                        'rear-nonsticky '(oil-buffer-parent face))
+            "\n")
     (dolist (entry baseline) (oil-buffer--insert-entry entry))
     (setq buffer-undo-list nil)
     (setq oil-buffer--state (list :root root :baseline baseline :dirty nil))
     (set-buffer-modified-p nil)
-    (goto-char (point-min))))
+    (goto-char (point-min))
+    (when baseline (forward-line 1))))
 
 (defun oil-buffer--reload ()
   "Reload the current oil buffer from disk."
@@ -102,8 +107,18 @@
 
 (defun oil-buffer--line-entry (root line)
   "Parse the current line relative to ROOT; LINE is used in errors."
-  (let* ((bol (line-beginning-position))
-         (eol (line-end-position))
+  (if (or (get-text-property (line-beginning-position) 'oil-buffer-parent)
+          (let ((position (next-single-property-change
+                           (line-beginning-position) 'oil-buffer-parent nil
+                           (line-end-position))))
+            (and position (get-text-property position 'oil-buffer-parent))))
+      (let ((text (buffer-substring-no-properties
+                   (line-beginning-position) (line-end-position))))
+        (unless (equal text "..")
+          (oil-buffer-error "The parent entry is not editable on line %d" line))
+        nil)
+    (let* ((bol (line-beginning-position))
+           (eol (line-end-position))
          (id (and (< bol eol) (get-text-property bol 'oil-buffer-id)))
          (name-start (oil-buffer--name-start bol))
          (name (buffer-substring-no-properties name-start eol)))
@@ -134,7 +149,7 @@
             (oil-buffer-error
              (oil-buffer-error "%s on line %d" (error-message-string err) line)))
           (list :id id :path path :kind (if directory 'directory 'file)
-                :line line))))))
+                :line line)))))))
 
 (defun oil-buffer--desired (root)
   "Parse all desired entries relative to ROOT."
@@ -240,8 +255,10 @@
             (setcdr abbrev "write")
           (push (cons "w" "write") evil-ex-commands))))
     (when (fboundp 'evil-define-key*)
-      ;; The major-mode RET binding is for normal-state visitation. Insert and
-      ;; replace states need ordinary newlines for oil's append-then-type flow.
+      ;; Evil's global motion-state RET advances a line. Override it locally
+      ;; for navigation, but keep RET as newline while inserting new entries.
+      (evil-define-key* '(normal motion) oil-buffer-mode-map
+                        (kbd "RET") #'oil-buffer-visit)
       (evil-define-key* '(insert replace) oil-buffer-mode-map
                         (kbd "RET") #'newline))))
 
@@ -298,9 +315,11 @@ prompt for DIRECTORY."
       (oil-buffer-open parent))))
 
 (defun oil-buffer-visit ()
-  "Visit the committed file or directory on the current line."
+  "Visit the committed entry on the current line, or `..' for its parent."
   (interactive)
-  (let* ((root (plist-get oil-buffer--state :root))
+  (if (get-text-property (line-beginning-position) 'oil-buffer-parent)
+      (oil-buffer-up-directory)
+    (let* ((root (plist-get oil-buffer--state :root))
          (desired (oil-buffer--line-entry root (line-number-at-pos)))
          (id (and desired (plist-get desired :id)))
          (source (and id (cl-find id (plist-get oil-buffer--state :baseline)
@@ -310,7 +329,7 @@ prompt for DIRECTORY."
       (user-error "Save this rename before visiting the entry"))
     (if (file-directory-p (plist-get source :path))
         (oil-buffer-open (plist-get source :path))
-      (find-file (plist-get source :path)))))
+      (find-file (plist-get source :path))))))
 
 (defun oil-buffer-refresh ()
   "Discard staged edits after confirmation and reload from disk."

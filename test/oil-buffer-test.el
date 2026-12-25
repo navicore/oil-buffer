@@ -50,9 +50,15 @@
   "Return PATH's contents."
   (with-temp-buffer (insert-file-contents path) (buffer-string)))
 
-(defun oil-buffer-test--rename-line (name &optional line)
-  "Replace the visible filename on LINE, defaulting to the first."
+(defun oil-buffer-test--goto-first-entry ()
+  "Move to the first filesystem entry, skipping the synthetic parent row."
   (goto-char (point-min))
+  (when (get-text-property (point) 'oil-buffer-parent)
+    (forward-line 1)))
+
+(defun oil-buffer-test--rename-line (name &optional line)
+  "Replace the visible filename on real entry LINE, defaulting to the first."
+  (oil-buffer-test--goto-first-entry)
   (forward-line (or line 0))
   (let ((start (oil-buffer--name-start (point))))
     (delete-region start (line-end-position))
@@ -60,12 +66,16 @@
     (insert name)))
 
 (defun oil-buffer-test--delete-line ()
-  "Delete the current line, including its identity token."
+  "Delete the current entry line, including its identity token."
+  (when (get-text-property (point) 'oil-buffer-parent)
+    (forward-line 1))
   (delete-region (line-beginning-position)
                  (min (point-max) (1+ (line-end-position)))))
 
 (defun oil-buffer-test--copy-line ()
-  "Copy the current line with its identity properties."
+  "Copy the current entry line with its identity properties."
+  (when (get-text-property (point) 'oil-buffer-parent)
+    (forward-line 1))
   (copy-region-as-kill (line-beginning-position)
                        (min (point-max) (1+ (line-end-position)))))
 
@@ -200,7 +210,7 @@
     (oil-buffer-test--file (expand-file-name "a" root))
     (let ((buffer (oil-buffer-test--open root)))
       (with-current-buffer buffer
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (delete-char 1)
         (should-error (oil-buffer--desired root) :type 'oil-buffer-error)))
     (let ((source (oil-buffer-test--open root)))
@@ -258,7 +268,7 @@
       (with-current-buffer buffer
         (evil-local-mode 1)
         (evil-normal-state)
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (end-of-line)
         (execute-kbd-macro (kbd "a"))
         (execute-kbd-macro (kbd "RET"))
@@ -281,9 +291,9 @@
       (with-current-buffer buffer
         (evil-local-mode 1)
         (evil-normal-state)
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (execute-kbd-macro (kbd "yyp"))
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (forward-line 1)
         (should (eq (get-text-property (point) 'invisible) 'oil-buffer-id))
         (execute-kbd-macro (kbd "ciwcopy"))
@@ -292,6 +302,50 @@
           (execute-kbd-macro (kbd ":w RET")))))
     (should (file-exists-p (expand-file-name "source" root)))
     (should (file-exists-p (expand-file-name "copy" root)))))
+
+(ert-deftest oil-buffer-evil-return-visits-file ()
+  (skip-unless (locate-library "evil"))
+  (oil-buffer-test--with-directory root
+    (let ((path (expand-file-name "file.txt" root)))
+      (oil-buffer-test--file path "payload")
+      (let ((buffer (oil-buffer-test--open root)) visited)
+        (setq evil-mode-buffers nil)
+        (require 'evil)
+        (with-current-buffer buffer
+          (evil-local-mode 1)
+          (evil-normal-state)
+          (oil-buffer-test--goto-first-entry)
+          (execute-kbd-macro (kbd "RET"))
+          (setq visited (current-buffer))
+          (should (equal buffer-file-name path))
+          (should-not (derived-mode-p 'oil-buffer-mode)))
+        (when (buffer-live-p visited)
+          (let ((kill-buffer-query-functions nil))
+            (kill-buffer visited)))))))
+
+(ert-deftest oil-buffer-evil-return-enters-directory-and-parent ()
+  (skip-unless (locate-library "evil"))
+  (oil-buffer-test--with-directory root
+    (make-directory (expand-file-name "child" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (setq evil-mode-buffers nil)
+      (require 'evil)
+      (with-current-buffer buffer
+        (evil-local-mode 1)
+        (evil-normal-state)
+        (oil-buffer-test--goto-first-entry)
+        (execute-kbd-macro (kbd "RET"))
+        (should (derived-mode-p 'oil-buffer-mode))
+        (should (equal (plist-get oil-buffer--state :root)
+                       (oil-buffer-model-root (expand-file-name "child" root))))
+        (push (current-buffer) oil-buffer-test--buffers)
+        (goto-char (point-min))
+        (should (get-text-property (point) 'oil-buffer-parent))
+        (execute-kbd-macro (kbd "RET"))
+        (should (derived-mode-p 'oil-buffer-mode))
+        (should (equal (plist-get oil-buffer--state :root)
+                       (oil-buffer-model-root root)))
+        (push (current-buffer) oil-buffer-test--buffers)))))
 
 (ert-deftest oil-buffer-evil-setup-is-oil-buffer-only ()
   (skip-unless (locate-library "evil"))
@@ -314,7 +368,7 @@
       (with-current-buffer buffer
         (evil-local-mode 1)
         (evil-normal-state)
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (execute-kbd-macro (kbd "ciwnew"))
         (execute-kbd-macro (kbd "<escape>"))
         (oil-buffer-test--with-confirmation
@@ -326,11 +380,11 @@
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "source" root))
     (with-current-buffer (oil-buffer-test--open root)
-      (goto-char (point-min))
+      (oil-buffer-test--goto-first-entry)
       (oil-buffer-test--copy-line)
       (goto-char (point-max))
       (yank)
-      (goto-char (point-min))
+      (oil-buffer-test--goto-first-entry)
       (forward-line 1)
       (should (get-text-property (point) 'oil-buffer-id))
       (should (eq (get-text-property (point) 'invisible) 'oil-buffer-id)))))
@@ -359,7 +413,7 @@
     (make-symbolic-link "target" (expand-file-name "link" root))
     (let ((buffer (oil-buffer-test--open root)))
       (with-current-buffer buffer
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (while (not (equal (file-name-nondirectory
                             (plist-get (oil-buffer--line-entry root 1) :path)) "link"))
           (forward-line 1))
@@ -369,7 +423,7 @@
       (should (equal (file-symlink-p (expand-file-name "renamed" root)) "target"))
       (let ((fresh (oil-buffer-test--open root)))
         (with-current-buffer fresh
-          (goto-char (point-min))
+          (oil-buffer-test--goto-first-entry)
           (while (not (equal (file-name-nondirectory
                               (plist-get (oil-buffer--line-entry root 1) :path)) "renamed"))
             (forward-line 1))
@@ -399,6 +453,17 @@
         (oil-buffer-test--with-confirmation (save-buffer))
         (should-not (oil-buffer--dirty-p))))
     (should (file-exists-p (expand-file-name "new" root)))))
+
+(ert-deftest oil-buffer-parent-row-is-synthetic ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "file" root))
+    (with-current-buffer (oil-buffer-test--open root)
+      (goto-char (point-min))
+      (should (get-text-property (point) 'oil-buffer-parent))
+      (should-not (oil-buffer--line-entry root 1))
+      (should (= (length (oil-buffer--desired root)) 1))
+      (insert "changed-")
+      (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))
 
 (ert-deftest oil-buffer-printable-keys-remain-editable ()
   (oil-buffer-test--with-directory root
@@ -446,7 +511,7 @@
       (with-current-buffer buffer
         (goto-char (point-min))
         (oil-buffer-test--rename-line "renamed-broken" 0)
-        (goto-char (point-min))
+        (oil-buffer-test--goto-first-entry)
         (while (not (equal (file-name-nondirectory
                             (plist-get (oil-buffer--line-entry root 1) :path)) "link"))
           (forward-line 1))
