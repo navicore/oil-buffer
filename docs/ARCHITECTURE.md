@@ -175,9 +175,8 @@ manager metadata beyond `Package-Requires`, or runtime dependency installation
 in this repository.
 
 The target is local Emacs 31.1+ on Linux and macOS. Tests run in batch Emacs with
-temporary directories. The latest local run completed with 29 passing tests, 6
-Evil-only skips, and no failures; macOS and Evil-enabled behavior were therefore
-not verified by that run.
+temporary directories. The suite passes on Linux with and without Evil; macOS is
+unverified.
 
 ## 8. Crosscutting Concepts
 
@@ -190,6 +189,8 @@ not verified by that run.
   eliminate external-change races.
 - **Mutation discipline:** UI and model code may inspect but never mutate the
   filesystem. Tests inject failures at the executor boundary.
+- **Path joining:** child names are joined with `file-name-concat`, never
+  `expand-file-name`, which would turn an entry named `~` into a home directory.
 - **Editing conventions:** rendering suppresses modification hooks. Invisibility
   is retained across yank, cursor motion avoids hidden prefixes, and parsing
   rejects malformed identity text.

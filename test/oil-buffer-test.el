@@ -576,5 +576,108 @@
     (should (file-exists-p (expand-file-name "old" root)))
     (should-not (file-exists-p (expand-file-name "new" root)))))
 
+;; Entries literally named `~' must never resolve to a home directory.
+
+(defmacro oil-buffer-test--with-tilde-entry (work home &rest body)
+  "Run BODY with a directory WORK that contains a directory named `~'.
+HOME is a temporary stand-in for $HOME, so a regression cannot reach the
+real one."
+  (declare (indent 2) (debug t))
+  `(oil-buffer-test--with-directory root
+     (let ((,work (concat root "work/"))
+           (,home (concat root "home/")))
+       (oil-buffer-test--file (concat ,work "~/inner") "inner")
+       (oil-buffer-test--file (concat ,home "precious") "payload")
+       (with-environment-variables (("HOME" ,home))
+         ;; Stop before touching anything unless the stand-in is in effect.
+         (should (file-equal-p "~" ,home))
+         ,@body
+         (should (equal (directory-files ,home nil
+                                         directory-files-no-dot-files-regexp)
+                        '("precious")))))))
+
+(ert-deftest oil-buffer-tilde-names-are-literal ()
+  (oil-buffer-test--with-directory root
+    (make-directory (concat root "~"))
+    (make-directory (concat root "~root"))
+    (should (equal (mapcar (lambda (entry) (plist-get entry :path))
+                           (oil-buffer-model-snapshot root))
+                   (list (concat root "~") (concat root "~root"))))))
+
+(ert-deftest oil-buffer-tilde-entry-is-untouched-by-other-edits ()
+  (oil-buffer-test--with-tilde-entry work home
+    (let ((buffer (oil-buffer-test--open work)))
+      (with-current-buffer buffer
+        (goto-char (point-max))
+        (insert "new\n"))
+      (oil-buffer-test--save buffer))
+    (should (file-exists-p (concat work "new")))
+    (should (file-exists-p (concat work "~/inner")))))
+
+(ert-deftest oil-buffer-tilde-entry-delete-spares-home ()
+  (oil-buffer-test--with-tilde-entry work home
+    (let ((buffer (oil-buffer-test--open work)))
+      (with-current-buffer buffer
+        (oil-buffer-test--goto-first-entry)
+        (oil-buffer-test--delete-line))
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (concat work "~")))))
+
+(ert-deftest oil-buffer-tilde-entry-rename-spares-home ()
+  (oil-buffer-test--with-tilde-entry work home
+    (let ((buffer (oil-buffer-test--open work)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "renamed"))
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (concat work "~")))
+    (should (file-exists-p (concat work "renamed/inner")))))
+
+(ert-deftest oil-buffer-tilde-entry-copies-between-directories ()
+  (oil-buffer-test--with-tilde-entry work home
+    (let ((other (file-name-as-directory (concat work "other"))))
+      (make-directory other)
+      (with-current-buffer (oil-buffer-test--open work)
+        (oil-buffer-test--goto-first-entry)
+        (forward-line 1)
+        (oil-buffer-test--copy-line))
+      (let ((destination (oil-buffer-test--open other)))
+        (with-current-buffer destination (yank))
+        (oil-buffer-test--save destination))
+      (should (file-exists-p (concat work "~/inner")))
+      (should (file-exists-p (concat other "~/inner"))))))
+
+(ert-deftest oil-buffer-recursive-copy-keeps-tilde-child ()
+  (oil-buffer-test--with-tilde-entry work home
+    (oil-buffer-test--file (concat work "dir/~/child") "child")
+    (let ((buffer (oil-buffer-test--open work)))
+      (with-current-buffer buffer
+        (oil-buffer-test--goto-first-entry)
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "copy" 2))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (concat work "copy/~/child"))
+                   "child"))))
+
+(ert-deftest oil-buffer-visit-tilde-entry-opens-it ()
+  (oil-buffer-test--with-tilde-entry work home
+    (with-current-buffer (oil-buffer-test--open work)
+      (oil-buffer-test--goto-first-entry)
+      (oil-buffer-visit)
+      (push (current-buffer) oil-buffer-test--buffers)
+      (should (equal (plist-get oil-buffer--state :root)
+                     (concat work "~/"))))))
+
+(ert-deftest oil-buffer-rejects-typed-tilde-paths ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (concat root "file"))
+    (dolist (name '("~" "~/notes.txt"))
+      (with-current-buffer (oil-buffer-test--open root)
+        (insert name "\n")
+        (should-error (oil-buffer--desired root) :type 'oil-buffer-error))
+      (with-current-buffer (oil-buffer-test--open root)
+        (oil-buffer-test--rename-line name)
+        (should-error (oil-buffer--desired root) :type 'oil-buffer-error)))))
+
 (provide 'oil-buffer-test)
 ;;; oil-buffer-test.el ends here
