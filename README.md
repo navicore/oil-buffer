@@ -1,8 +1,9 @@
 # oil-buffer
 
 Edit a directory as an ordinary Emacs buffer, then apply the staged filesystem
-changes with `save-buffer`. Inspired by oil.nvim's core workflow and implemented
-independently in Emacs Lisp.
+changes with `save-buffer`. Both [oil.nvim](https://github.com/stevearc/oil.nvim)
+and [grease.el](https://github.com/mwac-dev/grease.el) inspire the project and
+inform its direction. Implemented independently in Emacs Lisp.
 
 **This package makes real, permanent filesystem changes.** Every save currently
 requires confirmation. Test it in a scratch directory before daily use.
