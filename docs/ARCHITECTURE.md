@@ -34,8 +34,6 @@ a dependency-free core, and clear recovery information after partial failure.
   directory takeover are not implemented.
 - The package is GPL-3.0-or-later and independently implemented. It has no
   oil.nvim or grease.el runtime/code dependency.
-- Forgejo is currently the primary repository and GitHub the mirror. This does
-  not affect the runtime architecture.
 
 ## 3. Context and Scope
 
