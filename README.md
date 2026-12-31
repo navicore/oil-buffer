@@ -78,6 +78,8 @@ state bindings can provide the oil-style workflow:
 - Copy, move, and delete sources are checked by device/inode; unchanged rows
   do not block saves. Unexpected destinations are rejected, and typed paths
   may not escape through `..`, absolute names, or existing parent symlinks.
+- File creation is exclusive: a file produced by an earlier operation or
+  another process is never overwritten.
 - Deletion is permanent, including recursive directory deletion. The package
   does not use a trash folder or VCS commands.
 - Application is **not atomic**. Execution stops at the first error, reports

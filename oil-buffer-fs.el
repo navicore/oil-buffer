@@ -73,12 +73,12 @@
         (oil-buffer-error "Destination appeared before apply: %s" target)))))
 
 (defun oil-buffer-fs--create (operation)
-  "Execute create OPERATION."
+  "Execute create OPERATION without overwriting an existing file."
   (let ((target (plist-get operation :target)))
     (make-directory (file-name-directory target) t)
     (pcase (plist-get operation :kind)
       ('directory (make-directory target t))
-      ('file (write-region "" nil target nil 'silent))
+      ('file (write-region "" nil target nil 'silent nil 'excl))
       (kind (oil-buffer-error "Cannot create entry of kind %S" kind)))))
 
 (defun oil-buffer-fs--apply-operation (operation moved)

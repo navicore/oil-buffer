@@ -19,6 +19,39 @@
     (should (equal (oil-buffer-test--content (expand-file-name "nested/file.txt" root)) ""))
     (should (file-directory-p (expand-file-name "new-directory" root)))))
 
+(ert-deftest oil-buffer-create-does-not-overwrite-copied-file ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a/x" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "b/" 1)
+        (goto-char (point-max))
+        (insert "b/x\n")
+        (oil-buffer-test--with-confirmation
+          (should-error (oil-buffer-save) :type 'oil-buffer-error))
+        (should (oil-buffer--dirty-p))))
+    (should (equal (oil-buffer-test--content (expand-file-name "b/x" root))
+                   "payload"))))
+
+(ert-deftest oil-buffer-create-does-not-overwrite-concurrent-file ()
+  (oil-buffer-test--with-directory root
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (insert "new\n"))
+      (let ((target (expand-file-name "new" root))
+            (plan (oil-buffer--plan (list buffer)))
+            (create (symbol-function 'oil-buffer-fs--create)))
+        (cl-letf (((symbol-function 'oil-buffer-fs--create)
+                   (lambda (operation)
+                     (oil-buffer-test--file target "external")
+                     (funcall create operation))))
+          (should-error (oil-buffer-fs-execute plan)
+                        :type 'oil-buffer-apply-error))
+        (should (equal (oil-buffer-test--content target) "external"))))))
+
 (ert-deftest oil-buffer-rename-preserves-content ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "old.txt" root) "payload")
