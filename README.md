@@ -39,7 +39,9 @@ dirty oil buffer to validate and apply all dirty oil buffers together. When
 duplicating within one directory, rename the pasted line before saving.
 
 The top `..` row opens the parent directory. It is a navigation row only and
-is never included in a save plan.
+is never included in a save plan. Opening a directory that already has an oil
+buffer switches to that buffer, including through a symlink alias, without
+discarding staged edits.
 
 New entries must be saved before they can be visited. Likewise, save a rename
 before visiting that entry. Hidden identity tokens are intentionally concealed;

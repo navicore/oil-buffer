@@ -174,9 +174,12 @@ plan         := (:operations ORDERED-OPERATIONS
 
 ### Open and edit
 
-`oil-buffer-open` canonicalizes a local root, snapshots its immediate entries,
-and renders hidden IDs plus visible names. It selects the originating file when
-applicable. Editing changes only text and the buffer's dirty state.
+`oil-buffer-open` canonicalizes a local root and reuses an existing oil buffer
+for the same directory, comparing directory identity so symlink aliases share
+a buffer. Reopening preserves staged edits rather than refreshing them. For a
+new root, it snapshots immediate entries and renders hidden IDs plus visible
+names. It selects the originating file when applicable. Editing changes only
+text and the buffer's dirty state.
 
 ### Combined save
 
@@ -199,8 +202,9 @@ ID from a clean or closed buffer remains a copy through the session registry.
 
 Refresh and quit explicitly confirm before discarding dirty edits. Dotfile
 visibility can change only in a clean buffer. Visiting an unsaved create or
-rename is rejected; directories open in new oil buffers and files use `find-file`.
-The synthetic `..` row is navigation-only and never enters a plan.
+rename is rejected; directories open in oil buffers, reusing an existing buffer
+for the same directory, and files use `find-file`. The synthetic `..` row is
+navigation-only and never enters a plan.
 
 ## 7. Deployment View
 
