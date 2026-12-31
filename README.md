@@ -93,6 +93,8 @@ state bindings can provide the oil-style workflow:
   Copies preserve raw link text; relative targets are **not** rebased.
 - Only local filesystems are supported. TRAMP, previews, icons, symlink
   creation/retargeting, and startup directory takeover are out of scope.
+- Entries whose filenames contain newlines are omitted with a message and
+  excluded from save plans.
 - Hidden-file visibility can only be toggled in a clean buffer.
 - Buffer undo is cleared after a successful save; filesystem changes have no
   automatic undo.
