@@ -679,5 +679,141 @@ real one."
         (oil-buffer-test--rename-line name)
         (should-error (oil-buffer--desired root) :type 'oil-buffer-error)))))
 
+;; Line edits typed as real keys.  Point rests between a row's hidden ID and its
+;; name, so these can separate the two in ways that raw text edits cannot.
+
+(defun oil-buffer-test--type (buffer keys)
+  "Type KEYS in BUFFER, starting on its first entry."
+  (switch-to-buffer buffer)
+  (oil-buffer-test--goto-first-entry)
+  (goto-char (oil-buffer--name-start (point)))
+  (let ((transient-mark-mode t)
+        (interprogram-cut-function nil)
+        (interprogram-paste-function nil)
+        ;; Do not let a final kill make the next test's kill append to it.
+        (last-command nil)
+        (this-command nil))
+    (execute-kbd-macro (kbd keys))))
+
+(defun oil-buffer-test--changes (root &rest buffers)
+  "Return the plan for BUFFERS as lists of operation and names below ROOT."
+  (mapcar (lambda (operation)
+            (cons (plist-get operation :op)
+                  (mapcar (lambda (path) (file-relative-name path root))
+                          (delq nil (list (plist-get operation :source)
+                                          (plist-get operation :target))))))
+          (plist-get (oil-buffer--plan buffers) :operations)))
+
+(ert-deftest oil-buffer-line-keys-change-the-rows-they-show ()
+  (pcase-dolist
+      (`(,keys . ,changes)
+       '(;; Delete.
+         ("C-a C-SPC C-n C-w" (delete "a"))
+         ("C-a C-SPC C-n DEL" (delete "a"))
+         ("C-a C-SPC C-n C-n C-w" (delete "a") (delete "b"))
+         ("C-a C-SPC M-> DEL" (delete "a") (delete "b") (delete "c"))
+         ("C-a C-k C-k" (delete "a"))
+         ("C-a C-k C-k C-k C-k" (delete "a") (delete "b"))
+         ("C-n C-n C-a C-k C-k" (delete "c"))
+         ;; Reorder.  Rows moved within a listing change nothing.
+         ("C-a C-SPC C-n C-w C-n C-a C-y")
+         ("C-a C-k C-k C-n C-a C-y")
+         ("C-a C-k C-k C-k C-k C-n C-y")
+         ("C-a C-k C-k C-k C-k C-y C-y")
+         ;; Copy.
+         ("C-a C-SPC C-n M-w M-> C-y C-p C-a C-k new" (copy "a" "new"))
+         ("C-a C-SPC C-n M-w C-n C-a C-y C-p C-a C-k new" (copy "a" "new"))
+         ("C-a C-k C-k C-y C-y C-p C-a C-k new" (copy "a" "new"))
+         ;; Paste, then replace the pasted row with an older one.
+         ("C-a C-k C-k C-a C-k C-k C-a C-y M-y" (delete "b"))
+         ;; Add a row.
+         ("C-n C-a C-o new" (create "new"))
+         ("C-n C-a new C-j" (create "new"))
+         ("C-e C-j new" (create "new"))
+         ;; Rename.
+         ("C-a C-k new" (move "a" "new"))
+         ("C-a new-" (move "a" "new-a"))
+         ("C-a C-k new C-a C-o x" (move "a" "new") (create "x"))
+         ;; A killed name is plain text; it does not bring its ID along.
+         ("C-a C-k new C-n C-e C-y" (move "b" "ba") (move "a" "new"))
+         ;; A name cut in two keeps its ID on the first part.
+         ("C-a C-k new C-b C-j" (move "a" "ne") (create "w"))
+         ;; Editing backwards from the start of a name leaves its row alone.
+         ("C-n C-a DEL DEL DEL DEL DEL DEL DEL DEL DEL DEL DEL DEL")
+         ("C-n C-a M-DEL")
+         ("C-a C-k new C-b M-0 C-k" (move "a" "w"))
+         ;; Undo.
+         ("C-a C-SPC C-n C-w C-/")
+         ("C-n C-a C-o C-/")
+         ;; Repairs must not get in the way of undoing further back.
+         ("C-e C-j new C-p C-e C-d C-/ C-/ C-/")))
+    (oil-buffer-test--with-directory root
+      (dolist (name '("a" "b" "c"))
+        (oil-buffer-test--file (concat root name) name))
+      (let ((buffer (oil-buffer-test--open root))
+            (kill-ring nil))
+        (ert-info ((format "Keys: %s" keys))
+          (oil-buffer-test--type buffer keys)
+          (should (equal (oil-buffer-test--changes root buffer) changes)))))))
+
+(ert-deftest oil-buffer-cut-line-deletes-that-file ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (concat root "a") "A")
+    (oil-buffer-test--file (concat root "b") "B")
+    (let ((buffer (oil-buffer-test--open root)))
+      (oil-buffer-test--type buffer "C-a C-SPC C-n C-w")
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (concat root "a")))
+    (should (equal (oil-buffer-test--content (concat root "b")) "B"))))
+
+(ert-deftest oil-buffer-killed-lines-move-between-directories ()
+  (dolist (keys '("C-a C-k C-k C-k C-k" "C-a C-SPC C-n C-n C-w"))
+    (oil-buffer-test--with-directory root
+      (oil-buffer-test--file (concat root "from/a"))
+      (oil-buffer-test--file (concat root "from/b"))
+      (oil-buffer-test--file (concat root "to/c"))
+      (let ((from (oil-buffer-test--open (concat root "from/")))
+            (to (oil-buffer-test--open (concat root "to/"))))
+        (oil-buffer-test--type from keys)
+        (oil-buffer-test--type to "C-a C-y")
+        (should (equal (oil-buffer-test--changes root from to)
+                       '((move "from/a" "to/a") (move "from/b" "to/b"))))))))
+
+(ert-deftest oil-buffer-rejects-name-under-another-id ()
+  "A row whose ID and name disagree is refused, however it came about."
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (concat root "a"))
+    (oil-buffer-test--file (concat root "b"))
+    (with-current-buffer (oil-buffer-test--open root)
+      (oil-buffer-test--goto-first-entry)
+      ;; What cutting a line used to leave behind: the ID of "a" before "b".
+      (delete-region (oil-buffer--name-start (point))
+                     (oil-buffer--name-start (line-beginning-position 2)))
+      (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))
+
+(ert-deftest oil-buffer-evil-line-keys-change-the-rows-they-show ()
+  (skip-unless (locate-library "evil"))
+  (setq evil-mode-buffers nil)
+  (require 'evil)
+  (pcase-dolist
+      (`(,keys . ,changes)
+       '(("d d" (delete "a"))
+         ("d d p")
+         ("y y P c i w new <escape>" (copy "a" "new"))
+         ("j O new <escape>" (create "new"))
+         ("j I new RET <escape>" (create "new"))
+         ("j I DEL DEL DEL DEL DEL DEL DEL DEL DEL DEL DEL <escape>")
+         ("j 0 X")))
+    (oil-buffer-test--with-directory root
+      (dolist (name '("a" "b" "c"))
+        (oil-buffer-test--file (concat root name) name))
+      (let ((buffer (oil-buffer-test--open root)))
+        (with-current-buffer buffer
+          (evil-local-mode 1)
+          (evil-normal-state))
+        (ert-info ((format "Keys: %s" keys))
+          (oil-buffer-test--type buffer keys)
+          (should (equal (oil-buffer-test--changes root buffer) changes)))))))
+
 (provide 'oil-buffer-test)
 ;;; oil-buffer-test.el ends here

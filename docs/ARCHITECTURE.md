@@ -123,8 +123,9 @@ plan         := (:operations ORDERED-OPERATIONS
 - The **session registry** maps session-unique IDs to committed source entries.
   An ID is reused for a path only when its device/inode identity is unchanged.
 - Each **oil buffer** owns one root, its committed baseline, and desired text.
-  A hidden token ties each committed row to an ID; damaged or embedded tokens are
-  rejected rather than guessed at.
+  A hidden token ties each committed row to an ID, and the row's name carries the
+  same ID as a text property. Rows where the two disagree, and damaged or
+  embedded tokens, are rejected rather than guessed at.
 - The transient **plan** is the transaction aggregate root. Its consistency
   boundary is all dirty oil buffers, not just the buffer receiving `save`.
   Copied IDs may resolve through the registry to clean or closed source buffers.
@@ -193,7 +194,9 @@ Evil.
   `expand-file-name`, which would turn an entry named `~` into a home directory.
 - **Editing conventions:** rendering suppresses modification hooks. Invisibility
   is retained across yank, cursor motion avoids hidden prefixes, and parsing
-  rejects malformed identity text.
+  rejects malformed identity text. Because point rests between a row's token and
+  its name, cuts and copies that span rows take whole rows, and after each
+  command every changed row gets back the token its name belongs to.
 - **Observability:** confirmation and echo-area messages are the user-facing
   diagnostics. There is no telemetry or persistent log.
 - **Undo:** successful rendering clears buffer undo. Filesystem operations have
@@ -223,7 +226,8 @@ kill/yank preserve identity without a package-specific clipboard.
 Evil-specific edit interception.
 
 **Consequences:** tokens require concealment, cursor constraints, validation, and
-a session registry; damaged tokens fail closed.
+a session registry; damaged tokens fail closed. Line edits can part a token from
+its name, so names carry the ID too and rows are repaired after each command.
 
 ### ADR-003 — One combined plan and one mutation boundary
 
@@ -286,8 +290,9 @@ referent can change.
   trees, and successful plans clean up temporary siblings.
 - **Symlink safety:** copy, rename, and delete never recursively affect targets;
   raw and broken link text survives current copy/move behavior.
-- **Editing fidelity:** yanked IDs remain concealed and valid; the parent row
-  cannot become a filesystem operation.
+- **Editing fidelity:** a plan changes only the files whose rows visibly changed,
+  whichever line-editing keys were used; yanked IDs remain concealed and valid;
+  the parent row cannot become a filesystem operation.
 - **Isolation:** tests use temporary trees and clean up their buffers. The core
   suite runs without Evil; Evil integration is additional, not required.
 
