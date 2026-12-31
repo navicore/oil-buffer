@@ -189,7 +189,8 @@ text and the buffer's dirty state.
 2. Build and validate the combined plan, including current identities for
    sources used by copy, move, and delete operations. Unchanged rows do not
    contribute source preconditions.
-3. Display all operations with absolute paths and require confirmation.
+3. Display all operations with absolute paths in a temporary scrollable
+   buffer, then require yes/no confirmation with a short prompt.
 4. Revalidate sources and destinations in the executor.
 5. Move relocation sources aside, delete first, then execute copies, creates,
    and moves in plan order so parent destinations precede nested paths.
@@ -241,8 +242,8 @@ Evil.
   rejects malformed identity text. Because point rests between a row's token and
   its name, cuts and copies that span rows take whole rows, and after each
   command every changed row gets back the token its name belongs to.
-- **Observability:** confirmation and echo-area messages are the user-facing
-  diagnostics. There is no telemetry or persistent log.
+- **Observability:** the plan buffer, confirmation, and echo-area messages are
+  the user-facing diagnostics. There is no telemetry or persistent log.
 - **Undo:** successful rendering clears buffer undo. Filesystem operations have
   no automatic undo.
 
