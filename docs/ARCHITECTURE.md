@@ -169,7 +169,7 @@ plan         := (:operations ORDERED-OPERATIONS
   an ID absent from every participating desired state deletes.
 - Destinations must remain below their roots, may not traverse escaping parent
   symlinks, and must be unique and unexpectedly unoccupied. Operations beneath a
-  moved or deleted directory are rejected and must be saved separately.
+  copied, moved, or deleted directory are rejected and must be saved separately.
 
 ## 6. Runtime View
 
