@@ -52,6 +52,31 @@
                         :type 'oil-buffer-apply-error))
         (should (equal (oil-buffer-test--content target) "external"))))))
 
+(ert-deftest oil-buffer-newline-filenames-are-omitted-safely ()
+  (oil-buffer-test--with-directory root
+    (let ((newline-file (expand-file-name "one\ntwo" root))
+          messages)
+      (oil-buffer-test--file newline-file "keep")
+      (let ((buffer
+             (cl-letf (((symbol-function 'message)
+                        (lambda (format-string &rest arguments)
+                          (when format-string
+                            (push (apply #'format format-string arguments)
+                                  messages)))))
+               (oil-buffer-test--open root))))
+        (with-current-buffer buffer
+          (should (= (length (oil-buffer--desired root)) 0))
+          (goto-char (point-max))
+          (insert "new\n")
+          (should (equal (oil-buffer-test--changes root buffer)
+                         '((create "new")))))
+        (oil-buffer-test--save buffer))
+      (should (string-match-p "omitted 1 entry" (car messages)))
+      (should (equal (oil-buffer-test--content newline-file) "keep"))
+      (should (file-exists-p (expand-file-name "new" root)))
+      (should-not (file-exists-p (expand-file-name "one" root)))
+      (should-not (file-exists-p (expand-file-name "two" root))))))
+
 (ert-deftest oil-buffer-rename-preserves-content ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "old.txt" root) "payload")

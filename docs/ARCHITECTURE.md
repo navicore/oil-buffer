@@ -109,7 +109,9 @@ confirmation, save coordination, and post-save refresh. It integrates
 ### `oil-buffer-view.el` — the row format
 
 Owns buffer-local state, faces, rendering, and row parsing. Drawing rows and
-reading them back share one format, so they change together.
+reading them back share one format, so they change together. Entries whose
+filenames contain newlines cannot fit that format; they are omitted with a
+message and excluded from the buffer's committed baseline.
 
 ### `oil-buffer-rows.el` — rows during editing
 
@@ -180,7 +182,8 @@ plan         := (:operations ORDERED-OPERATIONS
 for the same directory, comparing directory identity so symlink aliases share
 a buffer. Reopening preserves staged edits rather than refreshing them. For a
 new root, it snapshots immediate entries and renders hidden IDs plus visible
-names. It selects the originating file when applicable. Editing changes only
+names, omitting newline-containing filenames with a message. It selects the
+originating file when applicable. Editing changes only
 text and the buffer's dirty state.
 
 ### Combined save

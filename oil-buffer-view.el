@@ -38,6 +38,22 @@
                       'oil-buffer-id id 'invisible 'oil-buffer-id
                       'rear-nonsticky '(oil-buffer-id invisible))))
 
+(defun oil-buffer--displayable-entries (entries)
+  "Return ENTRIES whose names fit one row, reporting any omissions."
+  (let (kept (omitted 0))
+    (dolist (entry entries)
+      (if (string-search "\n" (file-name-nondirectory
+                                (plist-get entry :path)))
+          (setq omitted (1+ omitted))
+        (push entry kept)))
+    (cond
+     ((= omitted 1)
+      (message "Oil buffer: omitted 1 entry whose filename contains a newline"))
+     ((> omitted 1)
+      (message "Oil buffer: omitted %d entries whose filenames contain newlines"
+               omitted)))
+    (nreverse kept)))
+
 (defun oil-buffer--insert-entry (entry)
   "Insert one rendered ENTRY."
   (let* ((id (plist-get entry :id))
@@ -57,6 +73,7 @@
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t)
         (oil-buffer--rendering t))
+    (setq baseline (oil-buffer--displayable-entries baseline))
     (erase-buffer)
     (insert (propertize ".." 'oil-buffer-parent t
                         'face 'oil-buffer-directory-face
