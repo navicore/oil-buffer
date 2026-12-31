@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 
-;; Revalidate and execute plans produced by oil-buffer-model.el.  This is the
+;; Revalidate and execute plans produced by oil-buffer-plan.el.  This is the
 ;; only module that mutates the filesystem.
 
 ;;; Code:

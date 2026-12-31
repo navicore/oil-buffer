@@ -112,9 +112,20 @@
   "Handle `save-buffer' without writing the listing to a file."
   (oil-buffer-save))
 
+(defun oil-buffer--find-directory-buffer (root)
+  "Return the existing oil buffer for ROOT, if one exists."
+  (cl-find-if
+   (lambda (buffer)
+     (with-current-buffer buffer
+       (when (derived-mode-p 'oil-buffer-mode)
+         (when-let* ((buffer-root (plist-get oil-buffer--state :root)))
+           (file-equal-p root buffer-root)))))
+   (buffer-list)))
+
 ;;;###autoload
 (defun oil-buffer-open (&optional directory)
   "Open DIRECTORY, or the current file's directory, in an oil buffer.
+Reuse an existing buffer for the same directory without discarding its edits.
 Select the originating file when there is one.  With a prefix argument,
 prompt for DIRECTORY."
   (interactive
@@ -126,19 +137,22 @@ prompt for DIRECTORY."
     (when (file-remote-p root)
       (user-error "Remote directories are not supported"))
     (unless (file-directory-p root) (user-error "Not a directory: %s" root))
-    (let ((buffer (generate-new-buffer
-                   (format "*oil-buffer: %s*" (directory-file-name root)))))
-      (switch-to-buffer buffer)
-      (oil-buffer-mode)
-      (setq default-directory root
-            oil-buffer--show-hidden oil-buffer-show-hidden)
-      (oil-buffer--render root (oil-buffer-model-snapshot
-                                root oil-buffer--show-hidden))
+    (let ((buffer (oil-buffer--find-directory-buffer root)))
+      (if buffer
+          (switch-to-buffer buffer)
+        (setq buffer (generate-new-buffer
+                      (format "*oil-buffer: %s*" (directory-file-name root))))
+        (switch-to-buffer buffer)
+        (oil-buffer-mode)
+        (setq default-directory root
+              oil-buffer--show-hidden oil-buffer-show-hidden)
+        (oil-buffer--render root (oil-buffer-model-snapshot
+                                  root oil-buffer--show-hidden)))
       (when origin (oil-buffer--select-path origin))
       buffer)))
 
 (defun oil-buffer-up-directory ()
-  "Open the current directory's parent in a new oil buffer."
+  "Open the current directory's parent in an oil buffer."
   (interactive)
   (let* ((root (plist-get oil-buffer--state :root))
          (parent (file-name-directory (directory-file-name root))))

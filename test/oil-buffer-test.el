@@ -370,6 +370,37 @@
         (insert "dirty\n")
         (should-error (oil-buffer-toggle-hidden) :type 'user-error)))))
 
+(ert-deftest oil-buffer-open-reuses-dirty-directory-buffer ()
+  (oil-buffer-test--with-directory root
+    (make-directory (expand-file-name "sub" root))
+    (oil-buffer-test--file (expand-file-name "a" root))
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--goto-first-entry)
+        (forward-line 1)
+        (oil-buffer-test--delete-line)
+        (oil-buffer-test--goto-first-entry)
+        (oil-buffer-visit)
+        (push (current-buffer) oil-buffer-test--buffers)
+        (goto-char (point-min))
+        (oil-buffer-visit)
+        (should (eq buffer (current-buffer)))
+        (should (oil-buffer--dirty-p))
+        (goto-char (point-max))
+        (insert "b\n"))
+      (oil-buffer-test--save buffer))
+    (should-not (file-exists-p (expand-file-name "a" root)))
+    (should (file-exists-p (expand-file-name "b" root)))))
+
+(ert-deftest oil-buffer-open-reuses-symlinked-directory-buffer ()
+  (oil-buffer-test--with-directory root
+    (let ((real (expand-file-name "real" root))
+          (alias (expand-file-name "alias" root)))
+      (make-directory real)
+      (make-symbolic-link "real" alias)
+      (let ((buffer (oil-buffer-test--open real)))
+        (should (eq buffer (oil-buffer-test--open alias)))))))
+
 (ert-deftest oil-buffer-save-buffer-entry-point ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "old" root) "payload")
@@ -598,10 +629,13 @@ real one."
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (concat root "file"))
     (dolist (name '("~" "~/notes.txt"))
+      ;; Reused buffers retain staged edits, so isolate each validation case.
       (with-current-buffer (oil-buffer-test--open root)
+        (oil-buffer--reload)
         (insert name "\n")
         (should-error (oil-buffer--desired root) :type 'oil-buffer-error))
       (with-current-buffer (oil-buffer-test--open root)
+        (oil-buffer--reload)
         (oil-buffer-test--rename-line name)
         (should-error (oil-buffer--desired root) :type 'oil-buffer-error)))))
 
