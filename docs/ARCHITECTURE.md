@@ -82,18 +82,47 @@ staged text for correction or recovery.
 
 ## 5. Building Block View
 
-### `oil-buffer.el` — UI and application controller
+Files depend on each other in one direction only, from top to bottom:
 
-Owns `oil-buffer-mode`, buffer-local state, rendering and row parsing, cursor
-constraints, navigation, dirty-buffer discovery, confirmation, save coordination,
-and post-save refresh. It integrates `save-buffer` through buffer-local
-`write-contents-functions`; Evil bindings and Ex commands are installed locally
-when Evil is available.
+```text
+oil-buffer-evil.el     optional
+        |
+oil-buffer.el          mode, commands, saving
+   |        |      |
+  rows      |      |
+   |        |      |
+  view     plan    fs
+   |        |      |
+oil-buffer-model.el
+```
 
-### `oil-buffer-model.el` — identities, snapshots, and plans
+`oil-buffer--` marks a name as private to the package, not to one file.
+
+### `oil-buffer.el` — mode, commands, and saving
+
+Owns `oil-buffer-mode`, its keymap, navigation, dirty-buffer discovery,
+confirmation, save coordination, and post-save refresh. It integrates
+`save-buffer` through buffer-local `write-contents-functions`.
+
+### `oil-buffer-view.el` — the row format
+
+Owns buffer-local state, faces, rendering, and row parsing. Drawing rows and
+reading them back share one format, so they change together.
+
+### `oil-buffer-rows.el` — rows during editing
+
+Keeps hidden IDs with their names: cursor constraints, whole-row cut and copy, and
+the repair of changed rows after each command.
+
+### `oil-buffer-model.el` — identities and snapshots
 
 Owns the session ID counter, ID/path registries, root and destination validation,
-snapshots, source identity checks, desired-state diffing, and plan construction.
+snapshots, and source identity checks. It reads filesystem metadata but never
+mutates entries.
+
+### `oil-buffer-plan.el` — plans
+
+Diffs desired rows against baselines and builds and validates one combined plan.
 It reads filesystem metadata but never mutates entries.
 
 ### `oil-buffer-fs.el` — filesystem executor
@@ -102,8 +131,14 @@ Revalidates the plan immediately before mutation and provides all create, copy,
 move, recursive delete, symlink, and temporary-path behavior. Recursive directory
 copy dispatches on physical entry kind so symlinks are not dereferenced.
 
-### `test/oil-buffer-test.el` — ERT regression suite
+### `oil-buffer-evil.el` — optional Evil support
 
+Installs Evil bindings and Ex commands in oil buffers. `oil-buffer.el` loads it
+once Evil is loaded; no other file knows about Evil.
+
+### `test/` — ERT regression suite
+
+`oil-buffer-test.el` holds the tests, `oil-buffer-test-helpers.el` what they share.
 Uses temporary directory trees, isolated oil buffers, deterministic confirmation
 mocks, and injected executor failures. Evil tests run only when Evil is on
 `load-path`.
@@ -169,11 +204,10 @@ The synthetic `..` row is navigation-only and never enters a plan.
 
 ## 7. Deployment View
 
-The runtime unit is three source files on an Emacs `load-path`:
-`oil-buffer.el`, `oil-buffer-model.el`, and `oil-buffer-fs.el`. Requiring
-`oil-buffer` loads the other two. There is no build service, installer, package
-manager metadata beyond `Package-Requires`, or runtime dependency installation
-in this repository.
+The runtime unit is the `oil-buffer*.el` files on an Emacs `load-path`. Requiring
+`oil-buffer` loads the others, and `oil-buffer-evil.el` once Evil is loaded. There
+is no build service, installer, package manager metadata beyond
+`Package-Requires`, or runtime dependency installation in this repository.
 
 The target is local Emacs 31.1+ on Linux and macOS. Tests run in batch Emacs with
 temporary directories; pull requests run them on both systems, with and without
@@ -304,11 +338,7 @@ referent can change.
   this is an accepted current limitation, not referent-preserving behavior.
 - The session-global identity and path registries have no eviction, so long Emacs
   sessions accumulate metadata. They are not persistent identity stores.
-- `oil-buffer.el` combines rendering, parsing, navigation, integration, and save
-  coordination. Its breadth makes preserving the model/executor boundary
-  especially important during feature work.
-- A local run without Evil skips the six Evil integration tests; pull requests
-  run them.
+- A local run without Evil skips the Evil tests; pull requests run them.
 
 ## 12. Glossary
 
