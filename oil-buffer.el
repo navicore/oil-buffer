@@ -34,6 +34,8 @@
 (defvar-local oil-buffer--state nil)
 (defvar-local oil-buffer--show-hidden oil-buffer-show-hidden)
 (defvar-local oil-buffer--rendering nil)
+(defvar-local oil-buffer--changed nil
+  "Markers (START . END) around text changed by the current command, or nil.")
 
 (defun oil-buffer--dirty-p (&optional buffer)
   "Return non-nil when BUFFER has staged edits."
@@ -44,15 +46,20 @@
   "Return the hidden identity token for ID."
   (format "/%08d " id))
 
+(defun oil-buffer--insert-token (id)
+  "Insert the hidden identity token for ID."
+  (insert (propertize (oil-buffer--token id)
+                      'oil-buffer-id id 'invisible 'oil-buffer-id
+                      'rear-nonsticky '(oil-buffer-id invisible))))
+
 (defun oil-buffer--insert-entry (entry)
   "Insert one rendered ENTRY."
   (let* ((id (plist-get entry :id))
          (kind (plist-get entry :kind))
-         (name (file-name-nondirectory (plist-get entry :path)))
-         (token (oil-buffer--token id)))
-    (insert (propertize token 'oil-buffer-id id 'invisible 'oil-buffer-id
-                        'rear-nonsticky '(oil-buffer-id invisible)))
+         (name (file-name-nondirectory (plist-get entry :path))))
+    (oil-buffer--insert-token id)
     (insert (propertize (concat name (when (eq kind 'directory) "/"))
+                        'oil-buffer-name-id id
                         'face (pcase kind
                                 ('directory 'oil-buffer-directory-face)
                                 ('symlink 'oil-buffer-symlink-face)
@@ -70,7 +77,8 @@
                         'rear-nonsticky '(oil-buffer-parent face))
             "\n")
     (dolist (entry baseline) (oil-buffer--insert-entry entry))
-    (setq buffer-undo-list nil)
+    (setq buffer-undo-list nil
+          oil-buffer--changed nil)
     (setq oil-buffer--state (list :root root :baseline baseline :dirty nil))
     (set-buffer-modified-p nil)
     (goto-char (point-min))
@@ -84,10 +92,16 @@
     (oil-buffer--render root (oil-buffer-model-snapshot
                               root oil-buffer--show-hidden))))
 
-(defun oil-buffer--after-change (&rest _)
-  "Record that buffer text now contains staged edits."
+(defun oil-buffer--after-change (beg end _length)
+  "Record that the text from BEG to END now contains staged edits."
   (unless oil-buffer--rendering
-    (setq oil-buffer--state (plist-put oil-buffer--state :dirty t))))
+    (setq oil-buffer--state (plist-put oil-buffer--state :dirty t))
+    (pcase oil-buffer--changed
+      (`(,start . ,stop)
+       (when (< beg start) (set-marker start beg))
+       (when (> end stop) (set-marker stop end)))
+      (_ (setq oil-buffer--changed
+               (cons (copy-marker beg) (copy-marker end t)))))))
 
 (defun oil-buffer--name-start (position)
   "Return the visible filename start for the line at POSITION."
@@ -104,6 +118,114 @@
   (when (and (not (eobp)) (> (line-end-position) (line-beginning-position)))
     (let ((start (oil-buffer--name-start (point))))
       (when (< (point) start) (goto-char start)))))
+
+;; A row is a hidden ID and then a name, and point rests between the two.  Line
+;; edits can therefore leave an ID behind, or take the next row's.  So a name
+;; also carries its ID, as the text property `oil-buffer-name-id'.  After each
+;; command, changed rows get back the ID that their name carries.  Changes to
+;; that property stay out of the undo history, or they would interrupt undo.
+
+(defun oil-buffer--name-id (beg end)
+  "Return the ID carried by the name between BEG and END, or nil."
+  (when-let* ((position (text-property-not-all beg end 'oil-buffer-name-id nil)))
+    (get-text-property position 'oil-buffer-name-id)))
+
+(defun oil-buffer--rejoin-name (start end)
+  "Rejoin a row that lines inserted from START to END cut in two.
+Its ID is still above those lines, so remove it there; the name below gets it
+back from `oil-buffer--repair-row'.  If the cut went through the name itself,
+the part below becomes a new name instead."
+  (let* ((above (progn (goto-char start) (line-beginning-position)))
+         (above-end (line-end-position))
+         (id (get-text-property above 'oil-buffer-id))
+         (name (and id (+ above (length (oil-buffer--token id)))))
+         (below (progn (goto-char end) (line-beginning-position)))
+         (below-end (line-end-position)))
+    (when (and id (<= name start) (< above below)
+               (not (get-text-property below 'oil-buffer-id))
+               (eql id (oil-buffer--name-id below below-end)))
+      (if (eql id (oil-buffer--name-id name above-end))
+          (with-silent-modifications
+            (remove-text-properties below below-end '(oil-buffer-name-id nil)))
+        (delete-region above name)))))
+
+(defun oil-buffer--mark-name (beg end id)
+  "Make the name from BEG to END carry ID.
+Text typed in front of a name that already carries one stays unmarked, because
+it may still become a row of its own."
+  (let ((position (or (text-property-not-all beg end 'oil-buffer-name-id nil)
+                      beg))
+        ;; A second ID means that rows were joined.  Leave its name alone.
+        (end (or (text-property-not-all beg end 'oil-buffer-id nil) end)))
+    (with-silent-modifications
+      (while (setq position
+                   (text-property-any position end 'oil-buffer-name-id nil))
+        (put-text-property position
+                           (next-single-property-change
+                            position 'oil-buffer-name-id nil end)
+                           'oil-buffer-name-id id)))))
+
+(defun oil-buffer--repair-row ()
+  "Start the current row with exactly the ID that its name carries.
+A name that carries none, being new or just pasted, takes the ID beside it."
+  (let* ((bol (line-beginning-position))
+         (eol (line-end-position))
+         (name (or (text-property-any bol eol 'oil-buffer-id nil) eol))
+         (id (or (oil-buffer--name-id name eol)
+                 (get-text-property (max bol (1- name)) 'oil-buffer-id)
+                 ;; Killing a name and then its line puts the ID last.
+                 (get-text-property (max bol (1- eol)) 'oil-buffer-id))))
+    (when id
+      (unless (equal (buffer-substring-no-properties bol name)
+                     (oil-buffer--token id))
+        (when-let* ((stray (text-property-any name eol 'oil-buffer-id id)))
+          (delete-region stray (next-single-property-change
+                                stray 'oil-buffer-id nil eol)))
+        (delete-region bol name)
+        (goto-char bol)
+        (oil-buffer--insert-token id))
+      (oil-buffer--mark-name (oil-buffer--name-start bol) (line-end-position)
+                             id))))
+
+(defun oil-buffer--post-command ()
+  "Repair the rows changed by the last command, then place the cursor."
+  (pcase oil-buffer--changed
+    (`(,start . ,end)
+     (save-excursion
+       (oil-buffer--rejoin-name start end)
+       (goto-char start)
+       (forward-line 0)
+       (while (progn (oil-buffer--repair-row)
+                     (and (zerop (forward-line 1)) (<= (point) end)))))
+     (setq oil-buffer--changed nil)))
+  (oil-buffer--constrain-cursor))
+
+(defun oil-buffer--row-start (position)
+  "Return the real start of the row if POSITION is at its visible start.
+Otherwise return POSITION."
+  (save-excursion
+    (goto-char position)
+    (if (<= position (oil-buffer--name-start position))
+        (line-beginning-position)
+      position)))
+
+(defun oil-buffer--whole-rows (function beg end &optional delete)
+  "Call FUNCTION on BEG, END, and DELETE, but cut and copy whole rows.
+Text that spans rows includes the hidden ID of a row it starts on, and not
+that of a row it stops in front of."
+  (let ((from (min beg end))
+        (to (max beg end)))
+    (when (> to (save-excursion (goto-char from) (line-end-position)))
+      (setq from (oil-buffer--row-start from)
+            to (oil-buffer--row-start to)))
+    (funcall function from to delete)))
+
+(defun oil-buffer--extract-region (function method)
+  "Call FUNCTION with METHOD, but delete the region as if cutting it."
+  (if (and (eq method 'delete-only)
+           (not (bound-and-true-p rectangle-mark-mode)))
+      (filter-buffer-substring (region-beginning) (region-end) t)
+    (funcall function method)))
 
 (defun oil-buffer--existing-name-p (id name)
   "Return non-nil when the entry with ID is already called NAME on disk."
@@ -131,12 +253,13 @@
                (not (equal (buffer-substring-no-properties bol name-start)
                            (oil-buffer--token id))))
       (oil-buffer-error "Damaged identity token on line %d" line))
-    (let ((position (if id name-start bol)))
+    (let ((position name-start))
       (while (< position eol)
-        (when (get-text-property position 'oil-buffer-id)
+        (when (or (get-text-property position 'oil-buffer-id)
+                  (not (memql (get-text-property position 'oil-buffer-name-id)
+                              (list nil id))))
           (oil-buffer-error "Multiple entries on line %d" line))
-        (setq position (or (next-single-property-change position 'oil-buffer-id)
-                           eol))))
+        (setq position (next-property-change position nil eol))))
     (unless (and (not id) (string-blank-p name))
       (when (string-blank-p name)
         (oil-buffer-error "Missing filename on line %d" line))
@@ -387,11 +510,20 @@ prompt for DIRECTORY."
   (setq-local buffer-offer-save t
               write-contents-functions '(oil-buffer--write-contents)
               ;; Yank normally strips `invisible', exposing pasted ID tokens.
-              yank-excluded-properties (remove 'invisible yank-excluded-properties)
+              ;; Pasted names belong to the row they land in.
+              yank-excluded-properties
+              (cons 'oil-buffer-name-id
+                    (remove 'invisible yank-excluded-properties))
+              text-property-default-nonsticky
+              (cons '(oil-buffer-name-id . t) text-property-default-nonsticky)
               truncate-lines t)
+  (add-function :around (local 'filter-buffer-substring-function)
+                #'oil-buffer--whole-rows)
+  (add-function :around (local 'region-extract-function)
+                #'oil-buffer--extract-region)
   (add-to-invisibility-spec 'oil-buffer-id)
   (add-hook 'after-change-functions #'oil-buffer--after-change nil t)
-  (add-hook 'post-command-hook #'oil-buffer--constrain-cursor nil t)
+  (add-hook 'post-command-hook #'oil-buffer--post-command nil t)
   (add-hook 'kill-buffer-query-functions #'oil-buffer--kill-query nil t)
   (oil-buffer--setup-evil))
 
