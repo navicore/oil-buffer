@@ -75,10 +75,11 @@ Architecture is deliberately split into three layers:
    filesystem mutation.
 3. **Executor:** the only layer permitted to mutate the filesystem.
 
-Execution revalidates preconditions, moves relocation sources to temporary
-siblings to break cycles, and applies operations in delete/copy/create/move
-phases. Success rerenders committed state; failure stops immediately and retains
-staged text for correction or recovery.
+Execution revalidates preconditions and moves relocation sources to temporary
+siblings to break cycles. It deletes first, then applies copies, creates, and
+moves in plan order while tracking each relocated source's current path.
+Success rerenders committed state; failure stops immediately and retains staged
+text for correction or recovery.
 
 ## 5. Building Block View
 
@@ -189,7 +190,8 @@ text and the buffer's dirty state.
    contribute source preconditions.
 3. Display all operations with absolute paths and require confirmation.
 4. Revalidate sources and destinations in the executor.
-5. Move relocation sources aside, then execute delete/copy/create/move phases.
+5. Move relocation sources aside, delete first, then execute copies, creates,
+   and moves in plan order so parent destinations precede nested paths.
 6. On success, rerender every surviving oil buffer clean and close buffers whose
    roots no longer exist. On failure, stop, report completed operations and
    recoverable temporary paths, and leave staged buffers dirty.

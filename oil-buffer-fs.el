@@ -81,19 +81,25 @@
       ('file (write-region "" nil target nil 'silent nil 'excl))
       (kind (oil-buffer-error "Cannot create entry of kind %S" kind)))))
 
-(defun oil-buffer-fs--apply-operation (operation moved)
-  "Apply OPERATION, using MOVED source-to-temporary-path associations."
+(defun oil-buffer-fs--apply-operation (operation locations)
+  "Apply OPERATION, using LOCATIONS to find each relocated source."
   (let ((source (plist-get operation :source))
         (target (plist-get operation :target)))
     (pcase (plist-get operation :op)
       ('delete (oil-buffer-fs--delete source (plist-get operation :kind)))
       ('copy
-       (oil-buffer-fs--copy (or (cdr (assoc source moved)) source)
-                            target (plist-get operation :kind)))
+       (let ((current-source (or (cdr (assoc source locations)) source)))
+         (when (and (eq (plist-get operation :kind) 'directory)
+                    (or (equal current-source target)
+                        (oil-buffer-model-contained-p target current-source)))
+           (oil-buffer-error "Cannot place a directory inside itself: %s" target))
+         (oil-buffer-fs--copy current-source target (plist-get operation :kind))))
       ('create (oil-buffer-fs--create operation))
       ('move
        (make-directory (file-name-directory target) t)
-       (rename-file (cdr (assoc source moved)) target nil))
+       (let ((location (assoc source locations)))
+         (rename-file (cdr location) target nil)
+         (setcdr location target)))
       (op (oil-buffer-error "Unsupported operation: %S" op)))))
 
 (defun oil-buffer-fs-execute (plan)
@@ -102,7 +108,7 @@ On failure, signal `oil-buffer-apply-error' with the current operation,
 completed operations, error details, and recoverable temporary paths."
   (oil-buffer-fs--validate plan)
   (let ((operations (plist-get plan :operations))
-        completed moved current)
+        completed moved locations current)
     ;; Moving every source aside first handles cycles and destination reuse.
     (condition-case err
         (dolist (operation operations)
@@ -116,12 +122,19 @@ completed operations, error details, and recoverable temporary paths."
       (error
        (signal 'oil-buffer-apply-error
                (list current (reverse completed) (error-message-string err) moved))))
+    (setq locations (copy-alist moved))
     (condition-case err
-        (dolist (phase '(delete copy create move))
+        (progn
           (dolist (operation operations)
-            (when (eq (plist-get operation :op) phase)
+            (when (eq (plist-get operation :op) 'delete)
               (setq current operation)
-              (oil-buffer-fs--apply-operation operation moved)
+              (oil-buffer-fs--apply-operation operation locations)
+              (push operation completed)))
+          ;; The plan is sorted by target, so parents land before nested paths.
+          (dolist (operation operations)
+            (when (memq (plist-get operation :op) '(copy create move))
+              (setq current operation)
+              (oil-buffer-fs--apply-operation operation locations)
               (push operation completed))))
       (error
        (signal 'oil-buffer-apply-error
