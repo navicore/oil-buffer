@@ -132,6 +132,39 @@
     (should (equal (oil-buffer-test--content (expand-file-name "b" root)) "A"))
     (should-not (directory-files root nil "\\`\\.oil-buffer-tmp-" t))))
 
+(ert-deftest oil-buffer-rename-directory-and-create-inside-destination ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a/x" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b/")
+        (goto-char (point-max))
+        (insert "b/new\n"))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "b/x" root))
+                   "payload"))
+    (should (file-exists-p (expand-file-name "b/new" root)))
+    (should-not (file-exists-p (expand-file-name "a" root)))
+    (should-not (directory-files root nil "\\`\\.oil-buffer-tmp-" t))))
+
+(ert-deftest oil-buffer-move-then-copy-uses-current-source ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "b" 0)
+        (oil-buffer-test--rename-line "c" 1))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "b" root))
+                   "payload"))
+    (should (equal (oil-buffer-test--content (expand-file-name "c" root))
+                   "payload"))
+    (should-not (file-exists-p (expand-file-name "a" root)))))
+
 (ert-deftest oil-buffer-delete-and-recreate-name ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "same" root) "old")
