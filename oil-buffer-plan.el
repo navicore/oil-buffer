@@ -56,31 +56,34 @@
 
 (defun oil-buffer-plan--validate-targets (operations vacated)
   "Reject unsafe OPERATIONS, given source paths VACATED by the plan."
-  (let ((seen (make-hash-table :test 'equal)))
+  (let ((seen (make-hash-table :test 'equal))
+        (non-directories (make-hash-table :test 'equal)))
     (dolist (operation operations)
       (let ((target (plist-get operation :target))
-            (source (plist-get operation :source)))
+            (source (plist-get operation :source))
+            (kind (plist-get operation :kind)))
         (when target
           (when (gethash target seen)
             (oil-buffer-error "Multiple operations target %s" target))
           (puthash target t seen)
+          (unless (eq kind 'directory)
+            (puthash target t non-directories))
           (when (and (oil-buffer-model-exists-p target)
                      (not (member target vacated)))
             (oil-buffer-error "Destination already exists: %s" target))
           (when (and source (memq (plist-get operation :op) '(copy move))
-                     (eq (plist-get operation :kind) 'directory)
+                     (eq kind 'directory)
                      (oil-buffer-plan--ancestor-p source target))
-            (oil-buffer-error "Cannot place a directory inside itself: %s" target))))))
-  ;; A non-directory destination may not also be another destination's parent.
-  (dolist (parent operations)
-    (when (and (plist-get parent :target)
-               (not (eq (plist-get parent :kind) 'directory)))
-      (dolist (child operations)
-        (when (and (plist-get child :target)
-                   (oil-buffer-plan--ancestor-p
-                    (plist-get parent :target) (plist-get child :target)))
-          (oil-buffer-error "Destination parent is not a directory: %s"
-                            (plist-get parent :target)))))))
+            (oil-buffer-error "Cannot place a directory inside itself: %s" target)))))
+    ;; A non-directory destination may not also be another destination's parent.
+    (dolist (operation operations)
+      (when-let* ((target (plist-get operation :target))
+                  (parent (file-name-parent-directory target)))
+        (while parent
+          (let ((path (directory-file-name parent)))
+            (when (gethash path non-directories)
+              (oil-buffer-error "Destination parent is not a directory: %s" path))
+            (setq parent (file-name-parent-directory parent))))))))
 
 (defun oil-buffer-plan--validate-nesting (operations)
   "Reject ambiguous OPERATIONS beneath copied, moved, or deleted directories."

@@ -707,6 +707,36 @@
       (insert "parent/child\n")
       (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))
 
+(ert-deftest oil-buffer-target-validation-rejects-file-parent-in-either-order ()
+  (oil-buffer-test--with-directory root
+    (let ((parent (list :op 'create :target (expand-file-name "parent" root)
+                        :kind 'file))
+          (child (list :op 'create :target (expand-file-name "parent/child" root)
+                       :kind 'file)))
+      (dolist (operations (list (list parent child) (list child parent)))
+        (should-error (oil-buffer-plan--validate-targets operations nil)
+                      :type 'oil-buffer-error)))))
+
+(ert-deftest oil-buffer-target-validation-is-not-pairwise ()
+  (oil-buffer-test--with-directory root
+    (let ((ancestor-p (symbol-function 'oil-buffer-plan--ancestor-p))
+          (limit 4000)
+          (calls 0)
+          operations)
+      (dotimes (index 2000)
+        (push (list :op 'create
+                    :target (expand-file-name (format "f%04d" index) root)
+                    :kind 'file)
+              operations))
+      (cl-letf (((symbol-function 'oil-buffer-plan--ancestor-p)
+                 (lambda (ancestor path)
+                   (setq calls (1+ calls))
+                   (when (> calls limit)
+                     (error "Pairwise target validation"))
+                   (funcall ancestor-p ancestor path))))
+        (oil-buffer-plan--validate-targets operations nil))
+      (should (<= calls limit)))))
+
 (ert-deftest oil-buffer-success-closes-buffer-whose-root-was-renamed ()
   (oil-buffer-test--with-directory root
     (make-directory (expand-file-name "parent/child" root) t)
