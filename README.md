@@ -86,7 +86,7 @@ state bindings can provide the oil-style workflow:
   completed operations, and keeps buffers dirty. Rename cycles use hidden
   temporary siblings; after a partial failure these paths are reported for
   recovery rather than silently discarded.
-- Edits beneath a directory being moved or deleted must be saved separately.
+- Edits beneath a directory being copied, moved, or deleted must be saved separately.
 - Symlinks are copied, moved, and deleted without following their targets.
   Copies preserve raw link text; relative targets are **not** rebased.
 - Only local filesystems are supported. TRAMP, previews, icons, symlink

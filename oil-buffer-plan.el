@@ -83,9 +83,9 @@
                             (plist-get parent :target)))))))
 
 (defun oil-buffer-plan--validate-nesting (operations)
-  "Reject ambiguous OPERATIONS beneath moved or deleted directories."
+  "Reject ambiguous OPERATIONS beneath copied, moved, or deleted directories."
   (dolist (anchor operations)
-    (when (and (memq (plist-get anchor :op) '(move delete))
+    (when (and (memq (plist-get anchor :op) '(copy move delete))
                (eq (plist-get anchor :kind) 'directory))
       (dolist (operation operations)
         (unless (eq anchor operation)
@@ -94,7 +94,7 @@
             (when (and path (oil-buffer-plan--ancestor-p
                              (plist-get anchor :source) path))
               (oil-buffer-error
-               "Edit inside relocated/deleted directory must be saved separately: %s"
+               "Edit inside copied, moved, or deleted directory must be saved separately: %s"
                path))))))))
 
 (defun oil-buffer-plan-build (buffer-specs)

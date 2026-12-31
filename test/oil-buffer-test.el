@@ -519,6 +519,29 @@
     (should (file-exists-p (expand-file-name "dir/child" root)))
     (should-not (file-exists-p (expand-file-name "dir/new-file" root)))))
 
+(ert-deftest oil-buffer-rejects-nested-edit-under-copied-directory ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "dir/x" root) "payload")
+    (let ((parent (oil-buffer-test--open root)))
+      (with-current-buffer parent
+        (goto-char (point-min))
+        (oil-buffer-test--copy-line)
+        (goto-char (point-max))
+        (yank)
+        (oil-buffer-test--rename-line "dir2/" 1))
+      (let ((child (oil-buffer-test--open (expand-file-name "dir" root))))
+        (with-current-buffer child
+          (oil-buffer-test--rename-line "y")
+          (oil-buffer-test--with-confirmation
+            (should-error (oil-buffer-save) :type 'oil-buffer-error))
+          (should (oil-buffer--dirty-p)))
+        (should (oil-buffer--dirty-p parent))))
+    (should (file-exists-p (expand-file-name "dir/x" root)))
+    (should-not (file-exists-p (expand-file-name "dir/y" root)))
+    (should-not (file-exists-p (expand-file-name "dir2" root)))
+    (should-not (directory-files (expand-file-name "dir" root)
+                                 nil "\\`\\.oil-buffer-tmp-" t))))
+
 (ert-deftest oil-buffer-recursive-directory-copy-preserves-tree ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "dir/sub/child" root) "payload")
