@@ -44,8 +44,10 @@ buffer switches to that buffer, including through a symlink alias, without
 discarding staged edits.
 
 New entries must be saved before they can be visited. Likewise, save a rename
-before visiting that entry. Hidden identity tokens are intentionally concealed;
-use normal text editing without making them visible or editing them.
+before visiting that entry. File-visiting buffers follow successful renames,
+including files inside renamed directories, without changing their contents or
+modified state. Hidden identity tokens are intentionally concealed; use normal
+text editing without making them visible or editing them.
 
 ## Default commands
 
