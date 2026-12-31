@@ -327,7 +327,8 @@ referent can change.
 - **Failure:** injected executor failure stops subsequent operations and leaves
   the initiating buffer dirty; temporary paths remain recoverable.
 - **Data preservation:** cyclic renames retain contents, recursive copies retain
-  trees, and successful plans clean up temporary siblings.
+  trees, exclusive file creation never overwrites an existing file, and
+  successful plans clean up temporary siblings.
 - **Symlink safety:** copy, rename, and delete never recursively affect targets;
   raw and broken link text survives current copy/move behavior.
 - **Editing fidelity:** a plan changes only the files whose rows visibly changed,
