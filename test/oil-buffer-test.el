@@ -214,6 +214,46 @@
           (yank)
           (should-error (oil-buffer--desired root) :type 'oil-buffer-error))))))
 
+(ert-deftest oil-buffer-save-displays-full-plan-before-confirmation ()
+  (oil-buffer-test--with-directory root
+    (dotimes (index 30)
+      (oil-buffer-test--file
+       (expand-file-name (format "f%02d.txt" (1+ index)) root)))
+    (let ((buffer (oil-buffer-test--open root))
+          plan-buffer plan-text question read-only window-start)
+      (with-current-buffer buffer
+        (goto-char (point-min))
+        (replace-string ".txt" ".md")
+        (cl-letf (((symbol-function 'yes-or-no-p)
+                   (lambda (prompt)
+                     (setq question prompt)
+                     (let ((window
+                            (cl-find-if
+                             (lambda (candidate)
+                               (string-prefix-p
+                                "*oil-buffer plan*"
+                                (buffer-name (window-buffer candidate))))
+                             (window-list))))
+                       (when window
+                         (setq plan-buffer (window-buffer window)
+                               window-start (window-start window))
+                         (with-current-buffer plan-buffer
+                           (setq plan-text (buffer-string)
+                                 read-only buffer-read-only))))
+                     nil)))
+          (should-error (oil-buffer-save) :type 'user-error))
+        (should (oil-buffer--dirty-p)))
+      (should (equal question "Apply 30 filesystem operation(s)? "))
+      (should plan-buffer)
+      (should read-only)
+      (should (= window-start 1))
+      (should (= (length (split-string plan-text "\n" t)) 60))
+      (should (string-match-p "f01\\.txt" plan-text))
+      (should (string-match-p "f30\\.md" plan-text))
+      (should-not (buffer-live-p plan-buffer))
+      (should (file-exists-p (expand-file-name "f01.txt" root)))
+      (should-not (file-exists-p (expand-file-name "f01.md" root))))))
+
 (ert-deftest oil-buffer-cancel-preserves-edits-and-disk ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "old" root) "old")

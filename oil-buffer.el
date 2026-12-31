@@ -72,6 +72,24 @@
   (mapconcat #'oil-buffer--format-operation
              (plist-get plan :operations) "\n"))
 
+(defun oil-buffer--confirm-plan (plan)
+  "Display PLAN in a scrollable buffer and return non-nil if confirmed."
+  (let ((buffer (generate-new-buffer "*oil-buffer plan*"))
+        (count (length (plist-get plan :operations))))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer-window buffer nil nil
+            (princ (oil-buffer--format-plan plan)))
+          (with-current-buffer buffer (goto-char (point-min)))
+          (when-let* ((window (get-buffer-window buffer))
+                      (start (with-current-buffer buffer (point-min))))
+            (set-window-point window start)
+            (set-window-start window start))
+          (yes-or-no-p (format "Apply %d filesystem operation(s)? " count)))
+      (when (buffer-live-p buffer)
+        (let ((kill-buffer-query-functions nil))
+          (kill-buffer buffer))))))
+
 (defun oil-buffer--refresh-live-buffers ()
   "Reload every surviving oil buffer after a successful save."
   (dolist (buffer (buffer-list))
@@ -94,10 +112,7 @@
          (plan (oil-buffer--plan buffers))
          (operations (plist-get plan :operations)))
     (when operations
-      (unless (yes-or-no-p
-               (concat (oil-buffer--format-plan plan)
-                       (format "\n\nApply %d filesystem operation(s)? "
-                               (length operations))))
+      (unless (oil-buffer--confirm-plan plan)
         (user-error "Save cancelled; staged edits preserved")))
     (condition-case err
         (oil-buffer-fs-execute plan)

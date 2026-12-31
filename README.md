@@ -73,8 +73,9 @@ state bindings can provide the oil-style workflow:
 
 ## Safety and current limits
 
-- The confirmation shows every create, copy, move, and delete using absolute
-  paths. Cancelling preserves staged edits and does not touch disk.
+- Every create, copy, move, and delete appears with absolute paths in a
+  scrollable plan buffer before a short yes/no confirmation. Cancelling
+  preserves staged edits and does not touch disk.
 - Copy, move, and delete sources are checked by device/inode; unchanged rows
   do not block saves. Unexpected destinations are rejected, and typed paths
   may not escape through `..`, absolute names, or existing parent symlinks.
