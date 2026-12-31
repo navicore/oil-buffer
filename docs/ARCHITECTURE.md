@@ -197,8 +197,10 @@ text and the buffer's dirty state.
 4. Revalidate sources and destinations in the executor.
 5. Move relocation sources aside, delete first, then execute copies, creates,
    and moves in plan order so parent destinations precede nested paths.
-6. On success, rerender every surviving oil buffer clean and close buffers whose
-   roots no longer exist. On failure, stop, restore unfinished moves when
+6. On success, retarget file-visiting buffers from their original paths for
+   completed moves, including files beneath moved directories, then rerender
+   every surviving oil buffer clean and close buffers whose roots no longer
+   exist. On failure, stop, restore unfinished moves when
    possible, identify the failed operation, list completed operations, report
    any unrecovered temporary paths, and leave staged buffers dirty.
 

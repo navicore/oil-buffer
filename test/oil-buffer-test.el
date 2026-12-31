@@ -87,6 +87,62 @@
     (should (equal (oil-buffer-test--content (expand-file-name "new.txt" root))
                    "payload"))))
 
+(ert-deftest oil-buffer-rename-updates-file-visiting-buffer ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "hi")
+    (let ((buffer (oil-buffer-test--open root))
+          (visited (find-file-noselect (expand-file-name "a" root)))
+          (target (expand-file-name "b" root)))
+      (push visited oil-buffer-test--buffers)
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b")
+        (oil-buffer-test--save buffer))
+      (with-current-buffer visited
+        (should (equal buffer-file-name target))
+        (goto-char (point-max))
+        (insert "!")
+        (save-buffer))
+      (should (equal (oil-buffer-test--content target) "hi!"))
+      (should-not (file-exists-p (expand-file-name "a" root))))))
+
+(ert-deftest oil-buffer-directory-rename-updates-nested-file-buffer ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "dir/x" root) "hi")
+    (let ((buffer (oil-buffer-test--open root))
+          (visited (find-file-noselect (expand-file-name "dir/x" root)))
+          (target (expand-file-name "renamed/x" root)))
+      (push visited oil-buffer-test--buffers)
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "renamed/")
+        (oil-buffer-test--save buffer))
+      (with-current-buffer visited
+        (should (equal buffer-file-name target))
+        (goto-char (point-max))
+        (insert "!")
+        (save-buffer))
+      (should (equal (oil-buffer-test--content target) "hi!"))
+      (should-not (file-exists-p (expand-file-name "dir" root))))))
+
+(ert-deftest oil-buffer-cyclic-rename-updates-original-file-buffers ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "A")
+    (oil-buffer-test--file (expand-file-name "b" root) "B")
+    (let ((buffer (oil-buffer-test--open root))
+          (visited-a (find-file-noselect (expand-file-name "a" root)))
+          (visited-b (find-file-noselect (expand-file-name "b" root))))
+      (push visited-a oil-buffer-test--buffers)
+      (push visited-b oil-buffer-test--buffers)
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b" 0)
+        (oil-buffer-test--rename-line "a" 1)
+        (oil-buffer-test--save buffer))
+      (with-current-buffer visited-a
+        (should (equal buffer-file-name (expand-file-name "b" root)))
+        (should (equal (buffer-string) "A")))
+      (with-current-buffer visited-b
+        (should (equal buffer-file-name (expand-file-name "a" root)))
+        (should (equal (buffer-string) "B"))))))
+
 (ert-deftest oil-buffer-delete-file-and-recursive-directory ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "dir/child.txt" root) "child")

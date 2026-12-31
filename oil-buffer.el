@@ -90,6 +90,42 @@
         (let ((kill-buffer-query-functions nil))
           (kill-buffer buffer))))))
 
+(defun oil-buffer--path-after-moves (path operations)
+  "Return the final path for original PATH after completed OPERATIONS."
+  (let ((move
+         (cl-find-if
+          (lambda (operation)
+            (when (eq (plist-get operation :op) 'move)
+              (let ((source (plist-get operation :source)))
+                (or (equal path source)
+                    (and (eq (plist-get operation :kind) 'directory)
+                         (oil-buffer-model-contained-p path source))))))
+          operations)))
+    (if (not move)
+        path
+      (let ((source (plist-get move :source))
+            (target (plist-get move :target)))
+        (if (equal path source)
+            target
+          (file-name-concat
+           target (file-relative-name path (oil-buffer-model-root source))))))))
+
+(defun oil-buffer--update-visited-buffers (operations)
+  "Retarget file-visiting buffers after completed OPERATIONS."
+  (let (visited)
+    (dolist (buffer (buffer-list))
+      (with-current-buffer buffer
+        (when (and buffer-file-name (not (buffer-base-buffer)))
+          (push (cons buffer (expand-file-name buffer-file-name)) visited))))
+    (dolist (entry visited)
+      (let ((buffer (car entry))
+            (path (cdr entry)))
+        (when (buffer-live-p buffer)
+          (let ((target (oil-buffer--path-after-moves path operations)))
+            (unless (equal path target)
+              (with-current-buffer buffer
+                (set-visited-file-name target t t)))))))))
+
 (defun oil-buffer--refresh-live-buffers ()
   "Reload every surviving oil buffer after a successful save."
   (dolist (buffer (buffer-list))
@@ -110,12 +146,13 @@
     (user-error "Not an oil buffer"))
   (let* ((buffers (oil-buffer--dirty-buffers))
          (plan (oil-buffer--plan buffers))
-         (operations (plist-get plan :operations)))
+         (operations (plist-get plan :operations))
+         completed)
     (when operations
       (unless (oil-buffer--confirm-plan plan)
         (user-error "Save cancelled; staged edits preserved")))
     (condition-case err
-        (oil-buffer-fs-execute plan)
+        (setq completed (oil-buffer-fs-execute plan))
       (oil-buffer-apply-error
        (let ((current (nth 1 err)) (completed (nth 2 err))
              (details (nth 3 err)) (temps (nth 4 err)))
@@ -132,6 +169,7 @@
                            (format "%s -> %s" (car entry) (cdr entry)))
                          temps "\n")
             "None")))))
+    (oil-buffer--update-visited-buffers completed)
     (oil-buffer--refresh-live-buffers)
     (message "Oil buffer: applied %d operation(s)" (length operations))
     t))
