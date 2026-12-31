@@ -302,9 +302,8 @@ referent can change.
 - `oil-buffer.el` combines rendering, parsing, navigation, integration, and save
   coordination. Its breadth makes preserving the model/executor boundary
   especially important during feature work.
-- Evil and macOS checks are environment-dependent; a run without Evil skips all
-  six Evil integration tests. No in-repo CI configuration currently supplies an
-  independent platform matrix.
+- A run without Evil skips all six Evil integration tests. Pull requests run the
+  suite on Linux with and without Evil; macOS is not covered.
 
 ## 12. Glossary
 
