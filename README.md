@@ -75,9 +75,9 @@ state bindings can provide the oil-style workflow:
 
 - The confirmation shows every create, copy, move, and delete using absolute
   paths. Cancelling preserves staged edits and does not touch disk.
-- Sources are checked by device/inode, unexpected destinations are rejected,
-  and typed paths may not escape through `..`, absolute names, or existing
-  parent symlinks.
+- Copy, move, and delete sources are checked by device/inode; unchanged rows
+  do not block saves. Unexpected destinations are rejected, and typed paths
+  may not escape through `..`, absolute names, or existing parent symlinks.
 - Deletion is permanent, including recursive directory deletion. The package
   does not use a trash folder or VCS commands.
 - Application is **not atomic**. Execution stops at the first error, reports
