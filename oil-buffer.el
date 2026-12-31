@@ -105,6 +105,11 @@
     (let ((start (oil-buffer--name-start (point))))
       (when (< (point) start) (goto-char start)))))
 
+(defun oil-buffer--existing-name-p (id name)
+  "Return non-nil when the entry with ID is already called NAME on disk."
+  (when-let* ((entry (and id (oil-buffer-model-entry id))))
+    (equal name (file-name-nondirectory (plist-get entry :path)))))
+
 (defun oil-buffer--line-entry (root line)
   "Parse the current line relative to ROOT; LINE is used in errors."
   (if (or (get-text-property (line-beginning-position) 'oil-buffer-parent)
@@ -137,13 +142,17 @@
         (oil-buffer-error "Missing filename on line %d" line))
       (let* ((directory (string-suffix-p "/" name))
              (raw (if directory (substring name 0 -1) name)))
-        (when (or (string-empty-p raw) (file-name-absolute-p raw))
+        ;; `file-name-absolute-p' also matches `~' and `~user'.  Refuse those
+        ;; when typed, but accept an existing entry that really has that name.
+        (when (or (string-empty-p raw)
+                  (and (file-name-absolute-p raw)
+                       (not (oil-buffer--existing-name-p id raw))))
           (oil-buffer-error "Invalid filename on line %d: %s" line name))
         (let ((parts (split-string raw "/" nil)))
           (when (or (null parts) (member "" parts) (member "." parts)
                     (member ".." parts))
             (oil-buffer-error "Unsafe filename on line %d: %s" line name)))
-        (let ((path (expand-file-name raw root)))
+        (let ((path (file-name-concat root raw)))
           (condition-case err
               (oil-buffer-model-validate-destination path root)
             (oil-buffer-error

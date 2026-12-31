@@ -103,7 +103,8 @@ Include dotfiles when SHOW-HIDDEN is non-nil."
       (oil-buffer-error "Not a directory: %s" root))
     (dolist (name (directory-files root nil directory-files-no-dot-files-regexp t))
       (when (or show-hidden (not (string-prefix-p "." name)))
-        (push (oil-buffer-model--register (expand-file-name name root)) entries)))
+        ;; Not `expand-file-name': it would turn an entry named `~' into $HOME.
+        (push (oil-buffer-model--register (file-name-concat root name)) entries)))
     (sort entries
           (lambda (a b)
             (let ((ad (eq (plist-get a :kind) 'directory))

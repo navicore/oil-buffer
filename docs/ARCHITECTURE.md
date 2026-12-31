@@ -175,9 +175,8 @@ manager metadata beyond `Package-Requires`, or runtime dependency installation
 in this repository.
 
 The target is local Emacs 31.1+ on Linux and macOS. Tests run in batch Emacs with
-temporary directories. The latest local run completed with 29 passing tests, 6
-Evil-only skips, and no failures; macOS and Evil-enabled behavior were therefore
-not verified by that run.
+temporary directories; pull requests run them on both systems, with and without
+Evil.
 
 ## 8. Crosscutting Concepts
 
@@ -190,6 +189,8 @@ not verified by that run.
   eliminate external-change races.
 - **Mutation discipline:** UI and model code may inspect but never mutate the
   filesystem. Tests inject failures at the executor boundary.
+- **Path joining:** child names are joined with `file-name-concat`, never
+  `expand-file-name`, which would turn an entry named `~` into a home directory.
 - **Editing conventions:** rendering suppresses modification hooks. Invisibility
   is retained across yank, cursor motion avoids hidden prefixes, and parsing
   rejects malformed identity text.
@@ -301,9 +302,8 @@ referent can change.
 - `oil-buffer.el` combines rendering, parsing, navigation, integration, and save
   coordination. Its breadth makes preserving the model/executor boundary
   especially important during feature work.
-- Evil and macOS checks are environment-dependent; a run without Evil skips all
-  six Evil integration tests. No in-repo CI configuration currently supplies an
-  independent platform matrix.
+- A local run without Evil skips the six Evil integration tests; pull requests
+  run them.
 
 ## 12. Glossary
 

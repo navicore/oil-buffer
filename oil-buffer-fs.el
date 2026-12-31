@@ -31,8 +31,9 @@
     ('directory
      (make-directory target t)
      (dolist (name (directory-files source nil directory-files-no-dot-files-regexp t))
-       (let ((from (expand-file-name name source))
-             (to (expand-file-name name target)))
+       ;; Not `expand-file-name': it would turn a child named `~' into $HOME.
+       (let ((from (file-name-concat source name))
+             (to (file-name-concat target name)))
          (oil-buffer-fs--copy from to (plist-get (oil-buffer-model--describe from nil)
                                                 :kind))))
      ;; Match copy-directory's useful metadata behavior without following links.
