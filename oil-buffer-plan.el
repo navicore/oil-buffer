@@ -100,7 +100,8 @@
 (defun oil-buffer-plan-build (buffer-specs)
   "Build and validate a plan from dirty BUFFER-SPECS.
 Each spec has :root, :baseline (a snapshot entry list), and :desired
-lists.  Desired entries contain :id (or nil), :path, and :kind."
+lists.  Desired entries contain :id (or nil), :path, and :kind.  Only sources
+used by operations contribute identity preconditions."
   (let ((sources (make-hash-table :test 'eql))
         (desired (make-hash-table :test 'eql))
         (external (make-hash-table :test 'eql))
@@ -120,30 +121,32 @@ lists.  Desired entries contain :id (or nil), :path, and :kind."
                    (unless source (oil-buffer-error "Unknown entry identity: %s" id))
                    (puthash id source sources)
                    (puthash id t external)))) desired)
-    (maphash (lambda (id source)
-               (dolist
-                   (operation
-                    (if (gethash id external)
-                        (let ((path (plist-get source :path))
-                              (kind (plist-get source :kind)))
-                          (mapcar (lambda (target)
-                                    (oil-buffer-plan--operation 'copy path target kind))
-                                  (remove path (oil-buffer-plan--unique-paths
-                                                (gethash id desired)))))
-                      (oil-buffer-plan--source-operations
-                       source (gethash id desired))))
-                 (push operation operations))) sources)
+    (maphash
+     (lambda (id source)
+       (let ((source-operations
+              (if (gethash id external)
+                  (let ((path (plist-get source :path))
+                        (kind (plist-get source :kind)))
+                    (mapcar (lambda (target)
+                              (oil-buffer-plan--operation 'copy path target kind))
+                            (remove path (oil-buffer-plan--unique-paths
+                                          (gethash id desired)))))
+                (oil-buffer-plan--source-operations
+                 source (gethash id desired)))))
+         (when source-operations
+           (let ((path (plist-get source :path)))
+             (unless (equal (plist-get source :identity)
+                            (oil-buffer-model-current-identity path))
+               (oil-buffer-error "Source changed on disk: %s" path))
+             (push (list :path path :identity (plist-get source :identity))
+                   preconditions)))
+         (dolist (operation source-operations)
+           (push operation operations))))
+     sources)
     (dolist (entry new-entries)
       (push (oil-buffer-plan--operation
              'create nil (plist-get entry :path) (plist-get entry :kind))
             operations))
-    (maphash (lambda (_id source)
-               (let ((path (plist-get source :path)))
-                 (unless (equal (plist-get source :identity)
-                                (oil-buffer-model-current-identity path))
-                   (oil-buffer-error "Source changed on disk: %s" path))
-                 (push (list :path path :identity (plist-get source :identity))
-                       preconditions))) sources)
     (dolist (operation operations)
       (when (memq (plist-get operation :op) '(move delete))
         (push (plist-get operation :source) vacated)))

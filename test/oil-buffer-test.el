@@ -173,6 +173,17 @@
     (should (file-exists-p (expand-file-name "external" root)))
     (should-not (file-exists-p (expand-file-name "new" root)))))
 
+(ert-deftest oil-buffer-unrelated-source-change-does-not-abort-save ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "a")
+    (oil-buffer-test--file (expand-file-name "b" root) "b")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "c"))
+      (delete-file (expand-file-name "b" root))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content (expand-file-name "c" root)) "a"))
+    (should-not (file-exists-p (expand-file-name "b" root)))))
+
 (ert-deftest oil-buffer-destination-race-aborts-execution ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "old" root) "old")

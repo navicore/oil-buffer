@@ -184,7 +184,9 @@ text and the buffer's dirty state.
 ### Combined save
 
 1. Collect every live dirty oil buffer and parse its desired rows.
-2. Build and validate the combined plan, including current source identities.
+2. Build and validate the combined plan, including current identities for
+   sources used by copy, move, and delete operations. Unchanged rows do not
+   contribute source preconditions.
 3. Display all operations with absolute paths and require confirmation.
 4. Revalidate sources and destinations in the executor.
 5. Move relocation sources aside, then execute delete/copy/create/move phases.
