@@ -5,7 +5,7 @@
 The standalone local-filesystem core is implemented: ordinary buffer edits,
 create/delete/rename, cross-buffer copy/move, nested creation, cyclic renames,
 symlink-safe operations, confirmation, validation, and failure recovery.
-The ERT suite passes on Linux with and without Evil; macOS is unverified.
+Pull requests run the ERT suite on Linux and macOS, with and without Evil.
 
 TRAMP, previews, icons, editable symlink creation/retargeting, and startup
 directory takeover are not implemented. There are no source TODO markers.

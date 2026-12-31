@@ -175,8 +175,8 @@ manager metadata beyond `Package-Requires`, or runtime dependency installation
 in this repository.
 
 The target is local Emacs 31.1+ on Linux and macOS. Tests run in batch Emacs with
-temporary directories. The suite passes on Linux with and without Evil; macOS is
-unverified.
+temporary directories; pull requests run them on both systems, with and without
+Evil.
 
 ## 8. Crosscutting Concepts
 
@@ -302,8 +302,8 @@ referent can change.
 - `oil-buffer.el` combines rendering, parsing, navigation, integration, and save
   coordination. Its breadth makes preserving the model/executor boundary
   especially important during feature work.
-- A run without Evil skips all six Evil integration tests. Pull requests run the
-  suite on Linux with and without Evil; macOS is not covered.
+- A local run without Evil skips the six Evil integration tests; pull requests
+  run them.
 
 ## 12. Glossary
 
