@@ -57,18 +57,20 @@
                        :baseline (plist-get oil-buffer--state :baseline)
                        :desired (oil-buffer--desired root))))) buffers)))
 
+(defun oil-buffer--format-operation (operation)
+  "Return a user-readable representation of OPERATION."
+  (pcase (plist-get operation :op)
+    ('create (format "CREATE  %s" (plist-get operation :target)))
+    ('delete (format "DELETE  %s" (plist-get operation :source)))
+    ('copy (format "COPY    %s\n   ->   %s"
+                   (plist-get operation :source) (plist-get operation :target)))
+    ('move (format "MOVE    %s\n   ->   %s"
+                   (plist-get operation :source) (plist-get operation :target)))))
+
 (defun oil-buffer--format-plan (plan)
   "Return a user-readable representation of PLAN."
-  (mapconcat
-   (lambda (operation)
-     (pcase (plist-get operation :op)
-       ('create (format "CREATE  %s" (plist-get operation :target)))
-       ('delete (format "DELETE  %s" (plist-get operation :source)))
-       ('copy (format "COPY    %s\n   ->   %s"
-                      (plist-get operation :source) (plist-get operation :target)))
-       ('move (format "MOVE    %s\n   ->   %s"
-                      (plist-get operation :source) (plist-get operation :target)))))
-   (plist-get plan :operations) "\n"))
+  (mapconcat #'oil-buffer--format-operation
+             (plist-get plan :operations) "\n"))
 
 (defun oil-buffer--refresh-live-buffers ()
   "Reload every surviving oil buffer after a successful save."
@@ -100,10 +102,21 @@
     (condition-case err
         (oil-buffer-fs-execute plan)
       (oil-buffer-apply-error
-       (let ((completed (nth 2 err)) (details (nth 3 err)) (temps (nth 4 err)))
+       (let ((current (nth 1 err)) (completed (nth 2 err))
+             (details (nth 3 err)) (temps (nth 4 err)))
          (oil-buffer-error
-          "Apply failed: %s\nCompleted: %d\nRecoverable temporary paths: %S"
-          details (length completed) temps))))
+          (concat "Apply failed: %s\nFailed operation:\n%s\n"
+                  "Completed operations:\n%s\nUnrecovered temporary paths:\n%s")
+          details
+          (oil-buffer--format-operation current)
+          (if completed
+              (mapconcat #'oil-buffer--format-operation completed "\n")
+            "None")
+          (if temps
+              (mapconcat (lambda (entry)
+                           (format "%s -> %s" (car entry) (cdr entry)))
+                         temps "\n")
+            "None")))))
     (oil-buffer--refresh-live-buffers)
     (message "Oil buffer: applied %d operation(s)" (length operations))
     t))

@@ -410,6 +410,73 @@
     (should (file-exists-p (expand-file-name "source" root)))
     (should-not (file-exists-p (expand-file-name "copy" root)))))
 
+(ert-deftest oil-buffer-failure-restores-unfinished-moves-and-reports-operations ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "A")
+    (oil-buffer-test--file (expand-file-name "c" root) "C")
+    (let ((buffer (oil-buffer-test--open root))
+          (a (expand-file-name "a" root))
+          (b (expand-file-name "b" root))
+          (c (expand-file-name "c" root))
+          (z (expand-file-name "z" root))
+          (new (expand-file-name "locked/new" root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b" 0)
+        (oil-buffer-test--rename-line "z" 1)
+        (goto-char (point-max))
+        (insert "locked/new\n")
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                  ((symbol-function 'oil-buffer-fs--create)
+                   (lambda (&rest _) (error "injected create failure"))))
+          (let ((err (should-error (oil-buffer-save) :type 'oil-buffer-error)))
+            (should (string-match-p
+                     (regexp-quote (format "Failed operation:\nCREATE  %s" new))
+                     (error-message-string err)))
+            (should (string-match-p
+                     (regexp-quote (format "MOVE    %s\n   ->   %s" a b))
+                     (error-message-string err)))
+            (should-not (string-match-p
+                         (regexp-quote (format "MOVE    %s" c))
+                         (error-message-string err)))
+            (should (string-match-p "Unrecovered temporary paths:\nNone"
+                                    (error-message-string err)))))
+        (should (oil-buffer--dirty-p)))
+      (should-not (file-exists-p a))
+      (should (equal (oil-buffer-test--content b) "A"))
+      (should (equal (oil-buffer-test--content c) "C"))
+      (should-not (file-exists-p z))
+      (should-not (file-exists-p new))
+      (should-not (directory-files root nil "\\`\\.oil-buffer-tmp-" t)))))
+
+(ert-deftest oil-buffer-relocation-failure-restores-moved-sources ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "a" root) "A")
+    (oil-buffer-test--file (expand-file-name "c" root) "C")
+    (let ((buffer (oil-buffer-test--open root))
+          (rename (symbol-function 'rename-file))
+          (a (expand-file-name "a" root))
+          (b (expand-file-name "b" root))
+          (c (expand-file-name "c" root))
+          (z (expand-file-name "z" root)))
+      (with-current-buffer buffer
+        (oil-buffer-test--rename-line "b" 0)
+        (oil-buffer-test--rename-line "z" 1)
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                  ((symbol-function 'rename-file)
+                   (lambda (source target &optional ok-if-exists)
+                     (if (equal source c)
+                         (error "injected relocation failure")
+                       (funcall rename source target ok-if-exists)))))
+          (let ((err (should-error (oil-buffer-save) :type 'oil-buffer-error)))
+            (should (string-match-p "Completed operations:\nNone"
+                                    (error-message-string err)))))
+        (should (oil-buffer--dirty-p)))
+      (should (equal (oil-buffer-test--content a) "A"))
+      (should-not (file-exists-p b))
+      (should (equal (oil-buffer-test--content c) "C"))
+      (should-not (file-exists-p z))
+      (should-not (directory-files root nil "\\`\\.oil-buffer-tmp-" t)))))
+
 (ert-deftest oil-buffer-symlink-rename-copy-delete-do-not-touch-target ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "target" root) "target")

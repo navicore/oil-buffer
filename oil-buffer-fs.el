@@ -59,6 +59,24 @@
              (oil-buffer-model-exists-p candidate)))
     candidate))
 
+(defun oil-buffer-fs--restore-uncompleted (moved locations)
+  "Restore unfinished moves in MOVED using current LOCATIONS.
+Leave completed operations alone and return entries that remain unrecovered."
+  (let (unrecovered)
+    (dolist (entry moved)
+      (let ((source (car entry))
+            (temporary (cdr entry)))
+        (when (and (equal (cdr (assoc source locations)) temporary)
+                   (oil-buffer-model-exists-p temporary))
+          (if (oil-buffer-model-exists-p source)
+              (push entry unrecovered)
+            (condition-case nil
+                (rename-file temporary source nil)
+              (error
+               (when (oil-buffer-model-exists-p temporary)
+                 (push entry unrecovered))))))))
+    (nreverse unrecovered)))
+
 (defun oil-buffer-fs--validate (plan)
   "Recheck PLAN's preconditions immediately before mutation."
   (dolist (condition (plist-get plan :preconditions))
@@ -104,8 +122,9 @@
 
 (defun oil-buffer-fs-execute (plan)
   "Validate and execute PLAN, returning completed user operations.
-On failure, signal `oil-buffer-apply-error' with the current operation,
-completed operations, error details, and recoverable temporary paths."
+On failure, restore unfinished moves when possible and signal
+`oil-buffer-apply-error' with the current operation, completed operations,
+error details, and unrecovered temporary paths."
   (oil-buffer-fs--validate plan)
   (let ((operations (plist-get plan :operations))
         completed moved locations current)
@@ -118,11 +137,12 @@ completed operations, error details, and recoverable temporary paths."
                   (temporary (oil-buffer-fs--temporary-path
                               (plist-get operation :source))))
               (rename-file source temporary nil)
-              (push (cons source temporary) moved))))
+              (push (cons source temporary) moved)
+              (push (cons source temporary) locations))))
       (error
+       (setq moved (oil-buffer-fs--restore-uncompleted moved locations))
        (signal 'oil-buffer-apply-error
                (list current (reverse completed) (error-message-string err) moved))))
-    (setq locations (copy-alist moved))
     (condition-case err
         (progn
           (dolist (operation operations)
@@ -137,6 +157,7 @@ completed operations, error details, and recoverable temporary paths."
               (oil-buffer-fs--apply-operation operation locations)
               (push operation completed))))
       (error
+       (setq moved (oil-buffer-fs--restore-uncompleted moved locations))
        (signal 'oil-buffer-apply-error
                (list current (reverse completed) (error-message-string err) moved))))
     (reverse completed)))

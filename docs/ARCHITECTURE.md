@@ -78,8 +78,9 @@ Architecture is deliberately split into three layers:
 Execution revalidates preconditions and moves relocation sources to temporary
 siblings to break cycles. It deletes first, then applies copies, creates, and
 moves in plan order while tracking each relocated source's current path.
-Success rerenders committed state; failure stops immediately and retains staged
-text for correction or recovery.
+Success rerenders committed state. Failure stops plan execution, restores
+unfinished moves when possible, and retains staged text for correction or
+recovery.
 
 ## 5. Building Block View
 
@@ -193,8 +194,9 @@ text and the buffer's dirty state.
 5. Move relocation sources aside, delete first, then execute copies, creates,
    and moves in plan order so parent destinations precede nested paths.
 6. On success, rerender every surviving oil buffer clean and close buffers whose
-   roots no longer exist. On failure, stop, report completed operations and
-   recoverable temporary paths, and leave staged buffers dirty.
+   roots no longer exist. On failure, stop, restore unfinished moves when
+   possible, identify the failed operation, list completed operations, report
+   any unrecovered temporary paths, and leave staged buffers dirty.
 
 ### Cross-buffer copy or move
 
@@ -292,8 +294,9 @@ claimed atomic with portable Emacs file primitives.
 fails.
 
 **Consequences:** execution stops at the first error; partial application is
-possible. Buffers stay dirty and completed operations and temporary paths are
-reported for recovery.
+possible. Completed operations stay in place, while unfinished moves are
+restored when possible. Buffers stay dirty, and the failed operation, completed
+operations, and any unrecovered temporary paths are reported.
 
 ### ADR-005 — Temporary siblings for relocation cycles
 
@@ -303,8 +306,9 @@ destination reuse without overwriting or blocking on occupied names.
 **Rejected alternatives:** recursive copy as the general cycle mechanism and
 unvalidated in-place relocation.
 
-**Consequences:** successful cycles leave no temporary names; interrupted cycles
-may leave hidden siblings whose paths must be preserved and reported.
+**Consequences:** successful cycles leave no temporary names. Unfinished moves
+are restored when possible; if an original name is unavailable, its temporary
+sibling is preserved and reported for manual recovery.
 
 ### ADR-006 — Symlinks are physical entries, never recursive targets
 
@@ -326,8 +330,9 @@ referent can change.
   and ambiguous nested edits fail before mutation.
 - **Races:** a changed source identity or newly occupied destination detected at
   execution prevents further mutation.
-- **Failure:** injected executor failure stops subsequent operations and leaves
-  the initiating buffer dirty; temporary paths remain recoverable.
+- **Failure:** injected executor failure stops subsequent operations, preserves
+  completed operations, restores unfinished moves when possible, and leaves the
+  initiating buffer dirty. Unrecovered temporary paths are reported.
 - **Data preservation:** cyclic renames retain contents, recursive copies retain
   trees, exclusive file creation never overwrites an existing file, and
   successful plans clean up temporary siblings.
