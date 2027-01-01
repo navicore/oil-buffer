@@ -335,7 +335,9 @@ referent can change.
 - **Validation:** unsafe paths, collisions, malformed identities, missing sources,
   and ambiguous nested edits fail before mutation.
 - **Races:** a changed source identity or newly occupied destination detected at
-  execution prevents further mutation.
+  execution prevents further mutation. A move destination with the same
+  device/inode as its source is not a collision, permitting case-only renames
+  on case-insensitive filesystems without allowing different existing files.
 - **Failure:** injected executor failure stops subsequent operations, preserves
   completed operations, restores unfinished moves when possible, and leaves the
   initiating buffer dirty. Unrecovered temporary paths are reported.

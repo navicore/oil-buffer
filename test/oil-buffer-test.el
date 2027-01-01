@@ -87,6 +87,17 @@
     (should (equal (oil-buffer-test--content (expand-file-name "new.txt" root))
                    "payload"))))
 
+(ert-deftest oil-buffer-case-only-rename ()
+  (oil-buffer-test--with-directory root
+    (oil-buffer-test--file (expand-file-name "README" root) "payload")
+    (let ((buffer (oil-buffer-test--open root)))
+      (with-current-buffer buffer (oil-buffer-test--rename-line "readme"))
+      (oil-buffer-test--save buffer))
+    (should (equal (oil-buffer-test--content
+                    (expand-file-name "readme" root)) "payload"))
+    (should (equal (directory-files root nil directory-files-no-dot-files-regexp t)
+                   '("readme")))))
+
 (ert-deftest oil-buffer-rename-updates-file-visiting-buffer ()
   (oil-buffer-test--with-directory root
     (oil-buffer-test--file (expand-file-name "a" root) "hi")
@@ -370,6 +381,30 @@
       (oil-buffer-test--save buffer))
     (should (equal (oil-buffer-test--content (expand-file-name "c" root)) "a"))
     (should-not (file-exists-p (expand-file-name "b" root)))))
+
+(ert-deftest oil-buffer-move-target-identity-controls-collision ()
+  (oil-buffer-test--with-directory root
+    (let* ((source (expand-file-name "README" root))
+           (target (expand-file-name "readme" root))
+           (operation (list :op 'move :source source :target target :kind 'file))
+           (vacated (list source))
+           (identities (make-hash-table :test 'equal)))
+      (puthash source '(1 2) identities)
+      (puthash target '(1 2) identities)
+      (cl-letf (((symbol-function 'oil-buffer-model-exists-p)
+                 (lambda (path) (and (gethash path identities) t)))
+                ((symbol-function 'oil-buffer-model-current-identity)
+                 (lambda (path) (gethash path identities))))
+        (oil-buffer-plan--validate-targets (list operation) vacated)
+        (oil-buffer-fs--validate
+         (list :operations (list operation) :preconditions nil :vacated vacated))
+        (puthash target '(1 3) identities)
+        (should-error (oil-buffer-plan--validate-targets (list operation) vacated)
+                      :type 'oil-buffer-error)
+        (should-error (oil-buffer-fs--validate
+                       (list :operations (list operation)
+                             :preconditions nil :vacated vacated))
+                      :type 'oil-buffer-error)))))
 
 (ert-deftest oil-buffer-destination-race-aborts-execution ()
   (oil-buffer-test--with-directory root
