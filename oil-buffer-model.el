@@ -80,6 +80,13 @@
   (when (oil-buffer-model-exists-p path)
     (plist-get (oil-buffer-model--describe path nil) :identity)))
 
+(defun oil-buffer-model-same-file-p (first second)
+  "Return non-nil when FIRST and SECOND identify the same existing entry."
+  (let ((first-identity (oil-buffer-model-current-identity first))
+        (second-identity (oil-buffer-model-current-identity second)))
+    (and first-identity second-identity
+         (equal first-identity second-identity))))
+
 (defun oil-buffer-model--register (path)
   "Return a stable entry for PATH, reusing identity when safe."
   (let* ((probe (oil-buffer-model--describe path nil))

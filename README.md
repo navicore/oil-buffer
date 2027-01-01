@@ -81,6 +81,9 @@ state bindings can provide the oil-style workflow:
 - Copy, move, and delete sources are checked by device/inode; unchanged rows
   do not block saves. Unexpected destinations are rejected, and typed paths
   may not escape through `..`, absolute names, or existing parent symlinks.
+- Case-only renames work on case-insensitive filesystems by comparing source
+  and destination device/inode identity. Different existing files are still
+  rejected.
 - File creation is exclusive: a file produced by an earlier operation or
   another process is never overwritten.
 - Deletion is permanent, including recursive directory deletion. The package
